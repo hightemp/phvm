@@ -83,27 +83,30 @@ directly. The generated script configures Zsh completion when needed.
 
 ### Basic Usage
 
+Before the first installation, pass `--php` to check the
+[PHP build requirements](#php-build-requirements) for your target version.
+
 ```bash
-# Check system dependencies
-phvm doctor
+# Check dependencies before the first installation
+phvm doctor --php 8.3 --profile common
 
 # List available PHP versions
 phvm ls-remote
 
-# Install a PHP version
-phvm install 8.3
-
-# Install specific version with build profile
-phvm install 8.3.15 --profile full
+# Install the latest release in the 8.3 branch
+phvm install 8.3 --profile common
 
 # List installed versions
 phvm ls
 
-# Switch to a version
-phvm use 8.3.15
+# Select the newest installed 8.3 release
+phvm use 8.3
 
-# Set default version
-phvm alias default 8.3.15
+# Check build dependencies for the current PHP version
+phvm doctor
+
+# Save the selection as an alias for use with "phvm use default"
+phvm alias default "$(phvm current)"
 
 # Show current version
 phvm current
@@ -119,6 +122,7 @@ phvm current
 | `phvm uninstall <version>` | Remove an installed version |
 | `phvm use [version-or-alias]` | Switch to an explicit or project-selected installed version |
 | `phvm current` | Show active version |
+| `phvm which [binary]` | Print the absolute path to an executable in the current PHP installation (default `php`) |
 | `phvm ls` | List installed versions |
 | `phvm ls-remote` | List available versions |
 
@@ -152,6 +156,13 @@ installations require their metadata and SDK files; incomplete or corrupt
 publication records are excluded from `ls`.
 
 ### Aliases
+
+| Command | Description |
+|---------|-------------|
+| `phvm alias <name> <version-or-alias>` | Create or update an alias |
+| `phvm alias <name>` | Show the target of an alias |
+| `phvm alias list` or `phvm alias` | List all aliases |
+| `phvm unalias <name>` | Remove an alias |
 
 `phvm use` resolves only installed PHP releases. A full version selects that
 exact release; `8.3` selects the highest installed `8.3.x`, and `8` selects the
@@ -198,12 +209,6 @@ The `--php` flags for Composer and extensions use the same installed-version
 resolver. They select the target for that operation and do not switch `current`.
 When `--php` is omitted, the current installed version is used. A failed `use`
 leaves the previous current version intact.
-
-| Command | Description |
-|---------|-------------|
-| `phvm alias <name> <version>` | Create an alias |
-| `phvm alias rm <name>` | Remove an alias |
-| `phvm alias ls` | List all aliases |
 
 ### Extensions
 
@@ -259,10 +264,14 @@ does not have a transaction guarantee.
 
 | Command | Description |
 |---------|-------------|
-| `phvm ini get <key>` | Get php.ini value |
-| `phvm ini set <key> <value>` | Set php.ini value |
+| `phvm ini path` | Show the paths to `php.ini` and `conf.d` for the current PHP |
+| `phvm ini open` | Open the current `php.ini` in an editor |
+| `phvm ini list` | List enabled and disabled `conf.d` files |
+| `phvm ini enable <name>` | Enable a `conf.d` file |
+| `phvm ini disable <name>` | Disable a `conf.d` file |
+| `phvm ini profile list` | List available ini profiles |
+| `phvm ini profile save <name>` | Save the current `php.ini` and `conf.d` as a profile |
 | `phvm ini profile use <name>` | Apply an ini profile to current PHP |
-| `phvm ini edit` | Open php.ini in editor |
 | `phvm config show` | Show defaults plus TOML settings |
 | `phvm config show --effective` | Show settings after environment and explicit CLI overrides |
 | `phvm config validate` | Validate TOML, environment and explicit CLI settings |
@@ -271,10 +280,11 @@ does not have a transaction guarantee.
 
 | Command | Description |
 |---------|-------------|
-| `phvm doctor --php 8.5.11 --profile common` | Check tools and libraries for the selected PHP build |
+| `phvm doctor` | Check build dependencies for the current PHP version |
+| `phvm doctor --php 8.5.11 --profile common` | Check a specific PHP version and profile, even before installation |
 | `phvm composer install [--php <version-or-alias>] [--version X.Y.Z]` | Install the newest compatible or an exact Composer release for one PHP |
 | `phvm composer update [--php <version-or-alias>]` | Verify and atomically update Composer for one PHP |
-| `phvm cache clear [--downloads|--sources|--build|--all]` | Clear cache while preserving installed Composer |
+| `phvm cache clear` | Clear all caches by default or with `--all`. Use one or more of `--downloads`, `--sources` and `--build` to select specific caches. Installed Composer is preserved. |
 | `phvm init <shell>` | Print shell init script |
 
 ## CLI automation
@@ -461,8 +471,8 @@ When installing PHP, you can choose a build profile:
 # Install with minimal profile
 phvm install 8.3 --profile minimal
 
-# Install with full profile
-phvm install 8.3 --profile full
+# Install a specific release with the full profile
+phvm install 8.3.15 --profile full
 ```
 
 Unknown profile names are errors. Built-in profile flags are adapted to the PHP
@@ -616,7 +626,7 @@ nested schema above. There is no silent fallback for a broken configuration.
 |---------|--------------|-------------------------|
 | `general.default_profile` | `install --profile`, `doctor --profile` | `minimal`, `common`, `full`; default PHP build profile |
 | `general.parallel_jobs` | `install --jobs`, `ext install --jobs` | Nonnegative integer; `0` selects memory-aware automatic jobs; an explicit positive value has priority |
-| `general.color` | `--color`, `--no-color[=false]` | Boolean controlling automatic colors; explicit `--color=always|never` overrides it |
+| `general.color` | `--color`, `--no-color[=false]` | Boolean controlling automatic colors. Both `--color=always` and `--color=never` override this setting. |
 | `remote.mirror` | `--mirror` | Absolute HTTP(S) base URL without query/fragment; PHP API and source downloads |
 | `remote.user_agent` | `--user-agent` | Nonempty, single-line HTTP User-Agent |
 | `remote.timeout` | `--timeout` | Integer seconds, 1–86400, for each HTTP attempt |
@@ -780,12 +790,12 @@ the application logger.
 
 ### Release
 
-`VERSION` contains the next release version in `X.Y.Z` format, without a `v`
-prefix. Local builds also use this version for `phvm version`.
+Before publishing, edit `VERSION` to contain a single `X.Y.Z` version without
+the `v` prefix. Choose a version whose `vX.Y.Z` tag is unused both locally and
+on `origin`. Local builds also use this version for `phvm version`.
 
 ```bash
-# Set the version, then publish it
-printf '1.2.0\n' > VERSION
+# Publish the version in VERSION
 make release
 ```
 
@@ -830,10 +840,15 @@ make test-checks
 
 ## PHP Build Requirements
 
-Check the version and profile you intend to build:
+For the current PHP version, run
 
 ```bash
 phvm doctor
+```
+
+For a new build, pass the target version and profile.
+
+```bash
 phvm doctor --php 8.5.11 --profile common
 phvm doctor --php 8.5 --profile minimal
 phvm doctor --php 8.5.11 --profile common --configure="--without-curl"
@@ -886,63 +901,74 @@ reports that pkg-config version metadata was bypassed. For older PHP releases,
 not-yet-built private OpenSSL/curl are shown as **DEFERRED**; PHP configure checks
 them after phvm builds them. Doctor does not build or download those libraries.
 
+The examples below target PHP 8.3. For `common`,
+run the first command for your platform. For `full`, run both commands.
+Check the result with `phvm doctor --php 8.3 --profile common` or
+`phvm doctor --php 8.3 --profile full`. Adjust the version and flags to match
+your build.
+
 ### Ubuntu/Debian
 
 ```bash
+# common
 sudo apt-get install -y \
-    build-essential \
-    autoconf \
-    bison \
-    re2c \
-    libxml2-dev \
-    libsqlite3-dev \
-    libcurl4-openssl-dev \
-    libonig-dev \
-    libpng-dev \
-    libjpeg-dev \
-    libfreetype6-dev \
-    libzip-dev \
-    libssl-dev
+    build-essential autoconf bison re2c pkg-config tar xz-utils \
+    libxml2-dev libsqlite3-dev libcurl4-openssl-dev libonig-dev \
+    libssl-dev zlib1g-dev libbz2-dev libreadline-dev
+
+# Additional packages for full
+sudo apt-get install -y \
+    libpng-dev libicu-dev libgmp-dev gettext libpq-dev \
+    libsodium-dev libxslt1-dev libzip-dev
 ```
 
 ### macOS
 
+Use the Xcode Command Line Tools for the compiler and `make`.
+
 ```bash
-brew install \
-    autoconf \
-    bison \
-    re2c \
-    libxml2 \
-    sqlite \
-    curl \
-    oniguruma \
-    libpng \
-    libjpeg \
-    freetype \
-    libzip \
-    openssl@3
+# common
+brew install autoconf bison re2c pkgconf libxml2 sqlite curl oniguruma \
+    openssl@3 zlib bzip2 readline libiconv
+
+# Additional packages for full
+brew install libpng icu4c gmp gettext libpq libsodium libxslt libzip
 ```
+
+If `doctor` cannot find a [keg-only Homebrew dependency](https://docs.brew.sh/How-to-Build-Software-Outside-Homebrew-with-Homebrew-keg-only-Dependencies),
+use `brew --prefix <formula>` to locate it. Add its `lib/pkgconfig` directory
+to `PKG_CONFIG_PATH` or supply its include and library paths through `CPPFLAGS`
+and `LDFLAGS`. Use the same environment for `doctor` and `install`.
 
 ### Fedora/RHEL
 
 ```bash
+# common
 sudo dnf install -y \
-    gcc \
-    gcc-c++ \
-    make \
-    autoconf \
-    bison \
-    re2c \
-    libxml2-devel \
-    sqlite-devel \
-    libcurl-devel \
-    oniguruma-devel \
-    libpng-devel \
-    libjpeg-devel \
-    freetype-devel \
-    libzip-devel \
-    openssl-devel
+    gcc make autoconf bison re2c pkgconf-pkg-config tar xz \
+    libxml2-devel sqlite-devel libcurl-devel oniguruma-devel \
+    openssl-devel zlib-devel bzip2-devel readline-devel
+
+# Additional packages for full
+sudo dnf install -y \
+    gcc-c++ libpng-devel libicu-devel gmp-devel gettext-devel \
+    libpq-devel libsodium-devel libxslt-devel libzip-devel
 ```
+
+Package availability depends on your release and enabled repositories.
+On Fedora releases using zlib-ng, the compatible development package is
+[`zlib-ng-compat-devel`](https://packages.fedoraproject.org/pkgs/zlib-ng/zlib-ng-compat-devel/).
+
+### Optional GD features
+
+The `full` profile enables GD. For [JPEG or FreeType support in PHP 8.3](https://github.com/php/php-src/blob/PHP-8.3/ext/gd/config.m4),
+install the corresponding package and pass the same flag to `doctor` and
+`install`.
+
+| Additional flag | Ubuntu/Debian | macOS (Homebrew) | Fedora/RHEL |
+|-----------------|---------------|------------------|-------------|
+| `--configure-flag=--with-jpeg` | `libjpeg-dev` | `jpeg-turbo` | `libjpeg-turbo-devel` |
+| `--configure-flag=--with-freetype` | `libfreetype-dev` | `freetype` | `freetype-devel` |
 
 ## Environment Variables
 
@@ -968,9 +994,8 @@ Empty configuration environment variables are treated as unset. Use `true` or
 
 ### Build fails with missing dependencies
 
-Run `phvm doctor` to identify missing dependencies, then install them using your package manager.
-
-Use `phvm doctor --php 8.5.11 --profile common` to check the intended build.
+Run `phvm doctor --php 8.5.11 --profile common` with the version and profile
+you intend to build. Install missing dependencies using your package manager.
 When an existing library is `UNUSABLE`, inspect the reported compiler, linker,
 `.pc` file and flags before installing packages again. The command does not change
 your shell or system configuration.
@@ -1020,8 +1045,8 @@ PKG_CONFIG_LIBDIR="/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/lib/pkgconfig:/usr/s
 phvm install 8.5.11 --jobs 2
 ```
 
-Use the same environment with `phvm doctor` to check the dependencies before
-building. On other architectures, replace `x86_64-linux-gnu` with the system's
+Use the same environment with `phvm doctor --php 8.5.11` to check dependencies
+before building. On other architectures, replace `x86_64-linux-gnu` with the system's
 multiarch directory name (`cc -print-multiarch`).
 
 ### Permission denied errors
@@ -1038,11 +1063,8 @@ Make sure you've added the shell init script to your profile and restarted your 
 
 ### Extension installation fails
 
-Check that phpize is available and development headers are installed:
-
-```bash
-phvm doctor
-```
+PECL builds require `phpize`, `php-config` and development headers matching
+the PHP version selected by `--php` or the current version if omitted.
 
 ## Contributing
 

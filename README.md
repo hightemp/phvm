@@ -316,7 +316,7 @@ headings, versions and deferred checks. Automatic color is selected separately
 for stdout and stderr, only when that stream is a terminal, configuration allows
 color, `NO_COLOR` is unset/empty and `TERM` is not `dumb`.
 
-Use `--color=auto|always|never` to choose the mode. `always` explicitly overrides
+Since v1.3.0, use `--color=auto|always|never` to choose the mode. `always` explicitly overrides
 terminal/environment/configuration detection; `never` disables color. The
 existing `--no-color` remains an alternative opt-out; do not combine it with
 `--color`. `--no-color=false` enables automatic detection. Redirected output is

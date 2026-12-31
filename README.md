@@ -747,7 +747,7 @@ make security
 ```
 
 The tools run through `go run` with versions pinned in `scripts/tool_versions.json`:
-govulncheck `v1.8.0`, gosec `v2.29.0`, and golangci-lint `v2.14.0`.
+govulncheck `v1.8.0`, gosec `v2.31.0`, and golangci-lint `v2.14.0`.
 Release checks also pin GoReleaser `v2.18.2` and actionlint `v1.7.12`.
 No separate global installation is required. The first run downloads the
 tools and their dependencies to the Go module cache.

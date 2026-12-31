@@ -77,7 +77,7 @@ download cleanup; migration errors stop cleanup before files are removed.`,
 				if err := root.RemoveAll(part.name); err != nil {
 					return err
 				}
-				return root.Mkdir(part.name, 0755)
+				return root.Mkdir(part.name, 0750)
 			}); err != nil {
 				return fmt.Errorf("clear %s cache: %w", part.name, redact.Error(err, ""))
 			}

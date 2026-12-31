@@ -153,7 +153,7 @@ func copyPreviousFiles(previous, candidate *os.Root, path string) error {
 			return err
 		}
 		if entry.IsDir() {
-			if err := candidate.MkdirAll(name, 0755); err != nil {
+			if err := candidate.MkdirAll(name, 0750); err != nil {
 				return err
 			}
 			if err := copyPreviousFiles(previous, candidate, name); err != nil {

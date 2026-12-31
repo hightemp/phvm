@@ -185,7 +185,7 @@ func (m *ProfileManager) createDefaultProfiles() error {
 	// Development profile
 	devPath := m.paths.ProfileDir("development")
 	if !fsutil.IsDir(devPath) {
-		if err := root.MkdirAll("development", 0755); err != nil {
+		if err := root.MkdirAll("development", 0750); err != nil {
 			return err
 		}
 
@@ -219,7 +219,7 @@ opcache.revalidate_freq=0
 	// Production profile
 	prodPath := m.paths.ProfileDir("production")
 	if !fsutil.IsDir(prodPath) {
-		if err := root.MkdirAll("production", 0755); err != nil {
+		if err := root.MkdirAll("production", 0750); err != nil {
 			return err
 		}
 

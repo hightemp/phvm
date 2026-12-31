@@ -127,7 +127,7 @@ func copyConfiguration(src, dst *os.Root) error {
 	if err := copyIniFile(src, dst); err != nil {
 		return err
 	}
-	if err := dst.Mkdir("conf.d", 0755); err != nil && !os.IsExist(err) {
+	if err := dst.Mkdir("conf.d", 0750); err != nil && !os.IsExist(err) {
 		return err
 	}
 	conf, err := src.OpenRoot("conf.d")
@@ -185,7 +185,7 @@ func (m *ProfileManager) save(ctx context.Context, name, version string) error {
 			_ = root.RemoveAll(stage)
 		}
 	}()
-	if err := root.Mkdir(filepath.Join(stage, "candidate"), 0755); err != nil {
+	if err := root.Mkdir(filepath.Join(stage, "candidate"), 0750); err != nil {
 		return err
 	}
 	candidate, err := root.OpenRoot(filepath.Join(stage, "candidate"))
@@ -266,7 +266,7 @@ func (m *ProfileManager) apply(ctx context.Context, name, version string, backup
 			_ = root.RemoveAll(stage)
 		}
 	}()
-	if err := root.Mkdir(filepath.Join(stage, "candidate"), 0755); err != nil {
+	if err := root.Mkdir(filepath.Join(stage, "candidate"), 0750); err != nil {
 		return err
 	}
 	candidate, err := root.OpenRoot(filepath.Join(stage, "candidate"))
@@ -286,7 +286,7 @@ func (m *ProfileManager) apply(ctx context.Context, name, version string, backup
 		} else {
 			err = copyIniFile(source, candidate)
 			if err == nil {
-				if mkdirErr := candidate.Mkdir("conf.d", 0755); mkdirErr != nil && !os.IsExist(mkdirErr) {
+				if mkdirErr := candidate.Mkdir("conf.d", 0750); mkdirErr != nil && !os.IsExist(mkdirErr) {
 					err = mkdirErr
 				}
 			}

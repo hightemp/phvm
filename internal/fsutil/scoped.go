@@ -24,7 +24,7 @@ func OpenScopedDir(base, path string, create bool) (*os.Root, error) {
 		return nil, fmt.Errorf("path is outside managed root")
 	}
 	if create {
-		if err := os.MkdirAll(base, 0755); err != nil {
+		if err := os.MkdirAll(base, 0750); err != nil {
 			return nil, err
 		}
 	}
@@ -51,7 +51,7 @@ func OpenScopedDir(base, path string, create bool) (*os.Root, error) {
 		}
 	}
 	if create {
-		if err := root.MkdirAll(rel, 0755); err != nil {
+		if err := root.MkdirAll(rel, 0750); err != nil {
 			return nil, err
 		}
 	}
@@ -81,7 +81,7 @@ func AtomicWriteRoot(root *os.Root, name string, data []byte, perm os.FileMode) 
 	if !filepath.IsLocal(name) {
 		return fmt.Errorf("invalid relative path")
 	}
-	if err := root.MkdirAll(filepath.Dir(name), 0755); err != nil {
+	if err := root.MkdirAll(filepath.Dir(name), 0750); err != nil {
 		return err
 	}
 	tmp := filepath.Join(filepath.Dir(name), ".tmp-"+RandomSuffix())
@@ -122,7 +122,7 @@ func CopyRootTree(src, dst *os.Root) error {
 			return fmt.Errorf("configuration symlink is not allowed: %s", entry.Name())
 		}
 		if entry.IsDir() {
-			if err := dst.Mkdir(entry.Name(), 0755); err != nil && !os.IsExist(err) {
+			if err := dst.Mkdir(entry.Name(), 0750); err != nil && !os.IsExist(err) {
 				return err
 			}
 			s, err := src.OpenRoot(entry.Name())

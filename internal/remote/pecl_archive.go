@@ -264,8 +264,8 @@ func ValidatePECLArchive(ctx context.Context, filename, name, version string, ma
 			if header.Size > 8*1024*1024 {
 				return fmt.Errorf("PECL package.xml exceeds limit")
 			}
-			data, err := io.ReadAll(tr)
-			if err != nil {
+			data := make([]byte, header.Size)
+			if _, err := io.ReadFull(tr, data); err != nil {
 				return err
 			}
 			parsed, err := decodePackage(data, name, version)

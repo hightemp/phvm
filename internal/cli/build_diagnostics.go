@@ -196,6 +196,21 @@ func buildStage(err error) string {
 	}
 }
 
+// extensionStage names a failed compiler step. Other errors, such as a missing
+// package or a rejected module, already describe themselves.
+func extensionStage(err error) string {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return ""
+	}
+	for _, stage := range []string{"phpize", "configure", "make"} {
+		if strings.HasPrefix(err.Error(), stage+":") {
+			return "extension " + stage
+		}
+	}
+	return ""
+}
+
 func buildHint(detail string) string {
 	s := strings.ToLower(detail)
 	switch {

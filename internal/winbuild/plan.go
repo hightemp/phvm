@@ -35,9 +35,17 @@ type archive struct {
 // Plan identifies one compiler, PHP SDK and set of pinned library archives.
 type Plan struct {
 	Series string
-	VS     int
+	VS     int // Compiler generation: 14 is VC++ 2015, 18 is VS 2026.
 	Flags  []string
 	libs   []archive
+}
+
+// CRT names the compiler generation as php.net does: vc14, vc15, vs16 and later.
+func (p Plan) CRT() string {
+	if p.VS < 16 {
+		return fmt.Sprintf("vc%d", p.VS)
+	}
+	return fmt.Sprintf("vs%d", p.VS)
 }
 
 // Only feature switches are accepted. Paths, build outputs, compiler and
@@ -68,18 +76,43 @@ func translate(flags []string) ([]string, error) {
 	return out, nil
 }
 
+// Supports reports whether a PHP version or branch has a native Windows toolchain.
+func Supports(version string) bool {
+	v, err := core.ParseVersion(version)
+	return err == nil && (v.Major == 7 && v.Minor <= 4 || v.Major == 8 && v.Minor <= 6)
+}
+
+// InstalledPlan restores the toolchain and libraries of an existing build from
+// its recorded configure flags, for compiling extensions against it.
+func InstalledPlan(version string, recorded []string) (Plan, error) {
+	var features []string
+	for _, flag := range recorded {
+		name, _, _ := strings.Cut(flag, "=")
+		switch name {
+		case "--with-prefix", "--with-config-file-scan-dir", "--with-mp", "--disable-all", "--enable-cli", "--disable-zts":
+		default:
+			features = append(features, flag)
+		}
+	}
+	return NewPlan(version, "minimal", nil, features)
+}
+
 // NewPlan derives Windows options without passing Unix-only flags to configure.js.
 func NewPlan(version, profile string, config, explicit []string) (Plan, error) {
 	v, err := core.ParseVersion(version)
-	if err != nil || v.Major != 8 || v.Minor < 2 || v.Minor > 6 {
-		return Plan{}, fmt.Errorf("native Windows builds support PHP 8.2 through 8.6 x64")
+	if err != nil {
+		return Plan{}, err
 	}
-	p := Plan{Series: fmt.Sprintf("8.%d", v.Minor), VS: 16}
-	if v.Minor >= 4 {
-		p.VS = 17
+	if !Supports(version) {
+		return Plan{}, fmt.Errorf("native Windows builds support PHP 7.0 through 8.6 x64")
 	}
-	if v.Minor >= 6 {
-		p.VS = 18
+	// Two-digit branch number: 7.4 is 74.
+	branch := v.Major*10 + v.Minor
+	p := Plan{Series: fmt.Sprintf("%d.%d", v.Major, v.Minor), VS: 14}
+	for _, step := range []struct{ since, vs int }{{72, 15}, {80, 16}, {84, 17}, {86, 18}} {
+		if branch >= step.since {
+			p.VS = step.vs
+		}
 	}
 	if err := configure.ValidateManaged(append(slices.Clone(config), explicit...), false); err != nil {
 		return Plan{}, err
@@ -96,14 +129,31 @@ func NewPlan(version, profile string, config, explicit []string) (Plan, error) {
 			"--with-openssl", "--enable-zlib", "--with-libxml", "--with-xml",
 			"--with-dom", "--with-simplexml", "--enable-xmlreader", "--enable-xmlwriter",
 			"--with-iconv", "--enable-pdo", "--with-sqlite3", "--with-pdo-sqlite",
-			"--with-readline")
-		if v.Minor < 5 {
+			"--enable-fileinfo")
+		// These modules are always compiled in newer branches.
+		if branch < 74 {
+			flags = append(flags, "--enable-hash")
+		}
+		if branch < 80 {
+			flags = append(flags, "--enable-json")
+		}
+		if branch >= 71 {
+			flags = append(flags, "--with-readline")
+		}
+		if branch < 85 {
 			flags = append(flags, "--enable-opcache")
 		}
 		if profile == "full" {
-			flags = append(flags, "--with-gd", "--enable-intl", "--with-gettext",
+			// --disable-all also turns off the GD codecs enabled upstream.
+			flags = append(flags, "--with-gd", "--with-libwebp", "--enable-intl", "--with-gettext",
 				"--with-gmp", "--with-mysqlnd", "--with-pdo-mysql", "--with-pdo-pgsql",
-				"--with-sodium", "--with-xsl", "--enable-zip")
+				"--with-xsl", "--enable-zip")
+			if branch >= 72 {
+				flags = append(flags, "--with-sodium")
+			}
+			if branch >= 81 {
+				flags = append(flags, "--with-libavif")
+			}
 		}
 	default:
 		return Plan{}, fmt.Errorf("unknown build profile %q", profile)
@@ -125,7 +175,7 @@ func NewPlan(version, profile string, config, explicit []string) (Plan, error) {
 		if !p.needs(name) {
 			continue
 		}
-		url := fmt.Sprintf("https://downloads.php.net/~windows/php-sdk/deps/vs%d/x64/%s", p.VS, name)
+		url := fmt.Sprintf("https://downloads.php.net/~windows/php-sdk/deps/%s/x64/%s", p.CRT(), name)
 		p.libs = append(p.libs, archive{Name: name, SHA256: fields[1], URL: url})
 	}
 	return p, nil
@@ -134,15 +184,19 @@ func NewPlan(version, profile string, config, explicit []string) (Plan, error) {
 // Include transitive native dependencies. A plain minimal CLI needs only
 // the SDK; adding e.g. bcmath must not pull in OpenSSL or ICU.
 var libraryFeatures = map[string]string{
-	"ICU": "intl", "libbzip2": "bz2 zip", "libintl": "gettext", "mpir": "gmp",
+	"ICU": "intl", "libbzip2": "bz2 zip", "libintl": "gettext enchant", "mpir": "gmp",
 	"libonig": "mbregex", "wineditline": "readline", "sqlite3": "sqlite3 pdo-sqlite",
 	"libzip": "zip", "libsodium": "sodium", "libxslt": "xsl", "libxml2": "libxml xsl soap",
-	"libiconv": "iconv libxml xsl gettext", "liblzma": "libxml xsl zip",
+	"libiconv": "iconv libxml xsl gettext gd enchant", "liblzma": "libxml xsl zip",
 	"libcurl": "curl", "libssh2": "curl", "nghttp2": "curl", "brotli": "curl gd",
-	"libzstd": "curl zip", "openssl": "openssl curl pdo-pgsql pgsql zip",
-	"libpq": "pdo-pgsql pgsql", "openldap": "pdo-pgsql pgsql", "libsasl": "pdo-pgsql pgsql",
-	"libpng": "gd", "libwebp": "gd", "libavif": "gd", "libjpeg-turbo": "gd",
+	"libzstd": "curl zip", "openssl": "openssl curl pdo-pgsql pgsql zip ldap snmp imap",
+	"libpq": "pdo-pgsql pgsql", "openldap": "pdo-pgsql pgsql ldap", "libsasl": "pdo-pgsql pgsql ldap",
+	"libpng": "gd", "libwebp": "gd", "libavif": "gd", "libjpeg": "gd", "libjpeg-turbo": "gd",
+	"libheif": "heif", "libjxl": "jxl", "libultrahdr": "uhdr", "libtiff": "tiff",
 	"libxpm": "gd", "freetype": "gd", "zlib": "zlib zip curl libxml gd pdo-pgsql pgsql",
+	"libffi": "ffi", "libtidy": "tidy", "glib": "enchant", "libenchant": "enchant", "libenchant2": "enchant",
+	"libargon2": "password-argon2", "liblmdb": "dba", "libqdbm": "dba", "net-snmp": "snmp",
+	"c-client": "imap", "libmcrypt": "mcrypt", "fbclient": "pdo-firebird interbase",
 }
 
 func (p Plan) needs(name string) bool {

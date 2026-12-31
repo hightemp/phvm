@@ -230,6 +230,11 @@ func checkLibrary(ctx context.Context, env toolchain.Environment, probe libraryP
 		result.ProblemKind = "toolchain"
 		result.Problem = err.Error()
 		result.HelpText = "Check CC, linker and pkg-config selection/flags; headers or libraries may be missing or incompatible."
+		if len(probe.modules) == 0 {
+			// Without pkg-config metadata a failed probe is the only sign that
+			// the package is absent, and installing it is harmless otherwise.
+			result.ProblemKind = "missing"
+		}
 		return result
 	}
 	result.Found = true

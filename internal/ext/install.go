@@ -18,6 +18,7 @@ import (
 	"github.com/hightemp/phvm/internal/remote"
 	"github.com/hightemp/phvm/internal/resources"
 	"github.com/hightemp/phvm/internal/toolchain"
+	"github.com/hightemp/phvm/internal/winbuild"
 )
 
 // Installer installs PHP extensions from PECL.
@@ -31,6 +32,7 @@ type Installer struct {
 	actualEnvironment map[string]string
 	buildEnvironment  toolchain.Environment
 	freeSpace         func(string) (uint64, error)
+	windowsPlan       winbuild.Plan
 }
 
 // NewInstaller creates a new Installer.
@@ -124,11 +126,17 @@ func (i *Installer) install(ctx context.Context, opts InstallOptions) error {
 	if !fsutil.Exists(phpBin) {
 		return fmt.Errorf("PHP %s is not installed", opts.PHPVersion)
 	}
-	if !fsutil.Exists(phpize) {
-		return fmt.Errorf("phpize not found for PHP %s", opts.PHPVersion)
-	}
-	if !fsutil.Exists(phpConfig) {
-		return fmt.Errorf("php-config not found for PHP %s", opts.PHPVersion)
+	if runtime.GOOS == "windows" {
+		if err := i.prepareWindows(ctx, opts.PHPVersion); err != nil {
+			return err
+		}
+	} else {
+		if !fsutil.Exists(phpize) {
+			return fmt.Errorf("phpize not found for PHP %s", opts.PHPVersion)
+		}
+		if !fsutil.Exists(phpConfig) {
+			return fmt.Errorf("php-config not found for PHP %s", opts.PHPVersion)
+		}
 	}
 
 	// Resolve extension version
@@ -186,7 +194,7 @@ func (i *Installer) install(ctx context.Context, opts InstallOptions) error {
 		return fmt.Errorf("extension archive is not a regular file")
 	}
 	buildNeed, installNeed := resources.EstimateExtensionBuildSpace(archiveInfo.Size())
-	if err := resources.RequireSpace(os.TempDir(), "extension source extraction and build", buildNeed, i.freeSpace); err != nil {
+	if err := resources.RequireSpace(winbuild.WorkBase(), "extension source extraction and build", buildNeed, i.freeSpace); err != nil {
 		return err
 	}
 	if err := resources.RequireSpace(i.paths.VersionDir(opts.PHPVersion), "extension publication", installNeed, i.freeSpace); err != nil {
@@ -194,7 +202,7 @@ func (i *Installer) install(ctx context.Context, opts InstallOptions) error {
 	}
 
 	// Create temp directory for building
-	buildDir, err := os.MkdirTemp("", "phvm-ext-*")
+	buildDir, err := winbuild.NewWorkDir()
 	if err != nil {
 		return fmt.Errorf("create temp directory: %w", err)
 	}
@@ -216,28 +224,14 @@ func (i *Installer) install(ctx context.Context, opts InstallOptions) error {
 		return err
 	}
 
-	// Run phpize
-	log.Info("Running phpize...")
-	if err := i.runPhpize(ctx, srcDir, phpize); err != nil {
-		return fmt.Errorf("phpize: %w", err)
+	extDir := filepath.Join(phpDir, "ext")
+	if runtime.GOOS == "windows" {
+		err = i.buildWindows(ctx, phpDir, buildDir, srcDir, moduleName, opts.CustomFlags)
+	} else {
+		extDir, err = i.buildUnix(ctx, srcDir, phpize, phpConfig, opts.CustomFlags)
 	}
-
-	// Run configure
-	log.Info("Configuring...")
-	if err := i.runConfigure(ctx, srcDir, phpConfig, opts.CustomFlags); err != nil {
-		return fmt.Errorf("configure: %w", err)
-	}
-
-	// Run make
-	log.Info("Building...")
-	if err := i.runMake(ctx, srcDir); err != nil {
-		return fmt.Errorf("make: %w", err)
-	}
-
-	// Get extension directory
-	extDir, err := i.getExtensionDir(ctx, phpConfig)
 	if err != nil {
-		return fmt.Errorf("get extension directory: %w", err)
+		return err
 	}
 
 	log.Info("Validating and publishing extension...")
@@ -252,9 +246,36 @@ func (i *Installer) install(ctx context.Context, opts InstallOptions) error {
 	return nil
 }
 
+func (i *Installer) buildUnix(ctx context.Context, srcDir, phpize, phpConfig string, flags []string) (string, error) {
+	// Run phpize
+	log.Info("Running phpize...")
+	if err := i.runPhpize(ctx, srcDir, phpize); err != nil {
+		return "", fmt.Errorf("phpize: %w", err)
+	}
+
+	// Run configure
+	log.Info("Configuring...")
+	if err := i.runConfigure(ctx, srcDir, phpConfig, flags); err != nil {
+		return "", fmt.Errorf("configure: %w", err)
+	}
+
+	// Run make
+	log.Info("Building...")
+	if err := i.runMake(ctx, srcDir); err != nil {
+		return "", fmt.Errorf("make: %w", err)
+	}
+
+	// Get extension directory
+	extDir, err := i.getExtensionDir(ctx, phpConfig)
+	if err != nil {
+		return "", fmt.Errorf("get extension directory: %w", err)
+	}
+	return extDir, nil
+}
+
 // extract extracts the tgz file.
 func (i *Installer) extract(ctx context.Context, tgzPath, destDir string) error {
-	cmd := process.CommandContext(ctx, "tar", "-xzf", tgzPath, "-C", destDir)
+	cmd := process.CommandContext(ctx, process.Tar(), "-xzf", tgzPath, "-C", destDir)
 	if i.logWriter != nil {
 		cmd.Stdout = i.logWriter
 		cmd.Stderr = i.logWriter
@@ -271,9 +292,10 @@ func (i *Installer) findSourceDir(buildDir string) (string, error) {
 
 	for _, entry := range entries {
 		if entry.IsDir() {
-			// Check if it contains config.m4 or configure
+			// Check if it contains a build definition
 			dir := filepath.Join(buildDir, entry.Name())
 			if fsutil.Exists(filepath.Join(dir, "config.m4")) ||
+				fsutil.Exists(filepath.Join(dir, "config.w32")) ||
 				fsutil.Exists(filepath.Join(dir, "configure")) {
 				return dir, nil
 			}

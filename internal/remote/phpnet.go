@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/hightemp/phvm/internal/core"
@@ -169,6 +170,24 @@ func (api *PHPNetAPI) GetReleasesByMajor(ctx context.Context, major string, max 
 
 // ResolveVersion resolves a partial version to a full version.
 func (api *PHPNetAPI) ResolveVersion(ctx context.Context, version string) (string, *Release, error) {
+	// php.net lists only stable releases, so both names mean the newest one.
+	if strings.EqualFold(version, "latest") || strings.EqualFold(version, "stable") {
+		releases, err := api.GetLatestReleases(ctx)
+		if err != nil {
+			return "", nil, err
+		}
+		var versions []string
+		for _, release := range releases {
+			if v, err := core.ParseVersion(release.Version); err == nil && v.IsComplete() {
+				versions = append(versions, v.String())
+			}
+		}
+		if len(versions) == 0 {
+			return "", nil, fmt.Errorf("no stable PHP releases found")
+		}
+		core.SortVersions(versions)
+		version = versions[0]
+	}
 	// Parse the version
 	v, err := core.ParseVersion(version)
 	if err != nil {
@@ -223,30 +242,52 @@ func (api *PHPNetAPI) GetSupportedVersions(ctx context.Context) ([]string, error
 	return supported, nil
 }
 
-// GetAvailableVersions returns all available versions from the API.
-func (api *PHPNetAPI) GetAvailableVersions(ctx context.Context, limit int) ([]string, error) {
-	var allVersions []string
+// oldestMajor is the first PHP major version that phvm can build.
+const oldestMajor = 5
 
-	// Get major versions from latest releases
-	releases, err := api.GetLatestReleases(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	// For each major version, get multiple releases
-	for major := range releases {
-		majorReleases, err := api.GetReleasesByMajor(ctx, major, limit)
+// GetAvailableVersions returns every X.Y.Z release from newest to oldest. A
+// nonempty prefix such as 8 or 8.3 selects one major version or branch.
+func (api *PHPNetAPI) GetAvailableVersions(ctx context.Context, prefix string) ([]string, error) {
+	var filter *core.Version
+	var majors []string
+	if prefix != "" {
+		var err error
+		filter, err = core.ParseVersion(prefix)
 		if err != nil {
-			continue
+			return nil, err
 		}
-
-		for version := range majorReleases {
-			allVersions = append(allVersions, version)
+		majors = []string{strconv.Itoa(filter.Major)}
+	} else {
+		releases, err := api.GetLatestReleases(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for major := range releases {
+			if n, err := strconv.Atoi(major); err == nil && n >= oldestMajor {
+				majors = append(majors, major)
+			}
 		}
 	}
-
-	core.SortVersions(allVersions)
-	return allVersions, nil
+	var versions []string
+	for _, major := range majors {
+		// The API caps the response at the number of existing releases.
+		releases, err := api.GetReleasesByMajor(ctx, major, 1000)
+		if err != nil {
+			return nil, err
+		}
+		for version := range releases {
+			v, err := core.ParseVersion(version)
+			if err != nil || !v.IsComplete() || filter != nil && !filter.Matches(v) {
+				continue
+			}
+			versions = append(versions, v.String())
+		}
+	}
+	if len(versions) == 0 {
+		return nil, fmt.Errorf("no PHP releases found for %q", prefix)
+	}
+	core.SortVersions(versions)
+	return versions, nil
 }
 
 // GetTarballInfo returns the download info for a version.

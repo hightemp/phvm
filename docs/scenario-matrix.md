@@ -89,7 +89,8 @@ and POSIX fixtures that can run on other platforms, but this does not certify
 every lifecycle on those systems. Existing CI also runs the general Go suite
 and native release archive smoke on Linux, macOS and Windows; their future CI
 results are separate evidence. PHP source installation on Windows and native
-Windows Composer/PECL lifecycles are not covered by the Linux SDK smoke.
+Windows Composer/PECL lifecycles are not covered by the Linux SDK smoke. The
+manual Windows 10 results are recorded in `docs/dev/TASKS.md`.
 
 The upstream scenario uses temporary launchers pointing to a read-only existing
 PHP SDK, and publishes libraries/configuration only under its temporary root.

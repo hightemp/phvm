@@ -13,6 +13,7 @@ import (
 	"github.com/hightemp/phvm/internal/build"
 	"github.com/hightemp/phvm/internal/core"
 	"github.com/hightemp/phvm/internal/doctor"
+	"github.com/hightemp/phvm/internal/fsutil"
 	"github.com/hightemp/phvm/internal/log"
 	"github.com/hightemp/phvm/internal/redact"
 )
@@ -225,12 +226,20 @@ func openInstallLog(paths *core.Paths, version string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	root, err := paths.OpenDataDir(paths.Logs, false)
+	return openBuildLog(paths, "install-"+version)
+}
+
+// openBuildLog truncates an owner-only log inside the logs directory.
+func openBuildLog(paths *core.Paths, base string) (*os.File, error) {
+	if err := fsutil.ValidateName(base); err != nil {
+		return nil, err
+	}
+	root, err := paths.OpenDataDir(paths.Logs, true)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	name := "install-" + version + ".log"
+	name := base + ".log"
 	if info, err := root.Lstat(name); err == nil {
 		if !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("install log is not a regular file")
@@ -275,15 +284,16 @@ var uninstallCmd = &cobra.Command{
 			if !force {
 				return fmt.Errorf("cannot uninstall current PHP; switch versions or pass --force")
 			}
-			// Clear current if forcing
-			if err := current.Clear(); err != nil {
-				return fmt.Errorf("clear current PHP: %w", err)
-			}
 		}
 
 		log.Info("Uninstalling PHP %s...", version)
 		if err := installed.RemoveContext(cmd.Context(), version); err != nil {
 			return fmt.Errorf("failed to uninstall: %w", err)
+		}
+		if currentVer == version {
+			if err := current.Clear(); err != nil {
+				return fmt.Errorf("clear current PHP: %w", err)
+			}
 		}
 
 		log.Success("PHP %s uninstalled", version)

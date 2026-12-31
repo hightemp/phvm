@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -131,91 +132,65 @@ func getInstallHint(name string) string {
 
 // getLinuxInstallHint returns Linux installation instructions.
 func getLinuxInstallHint(name string) string {
-	// Try to detect distro
 	distro := detectLinuxDistro()
-
-	switch distro {
-	case "debian", "ubuntu":
-		return getDebianHint(name)
-	case "fedora", "rhel", "centos":
-		return getFedoraHint(name)
-	case "arch":
-		return getArchHint(name)
-	default:
+	pkg := getPackageName(name, distro)
+	manager := packageManagers[distro]
+	if pkg == "" || manager == nil {
 		return fmt.Sprintf("Install %s using your package manager", name)
 	}
+	return strings.Join(append(slices.Clone(manager), pkg), " ")
 }
 
-// detectLinuxDistro tries to detect the Linux distribution.
+// packageManagers holds install commands by distribution family.
+var packageManagers = map[string][]string{
+	"debian": {"sudo", "apt-get", "install", "-y"},
+	"fedora": {"sudo", "dnf", "install", "-y"},
+	"rhel":   {"sudo", "yum", "install", "-y"},
+	"arch":   {"sudo", "pacman", "-S", "--noconfirm"},
+	"suse":   {"sudo", "zypper", "--non-interactive", "install"},
+	"alpine": {"sudo", "apk", "add"},
+}
+
+// packagePreparations refresh package indexes or enable the repositories that
+// carry development packages. They run only after a failed installation.
+var packagePreparations = map[string][][]string{
+	"debian": {{"sudo", "apt-get", "update"}},
+	"rhel":   {{"sudo", "yum", "install", "-y", "epel-release"}, {"sudo", "crb", "enable"}},
+	"arch":   {{"sudo", "pacman", "-Sy", "--noconfirm"}},
+	"suse":   {{"sudo", "zypper", "--non-interactive", "refresh"}},
+	"alpine": {{"sudo", "apk", "update"}},
+}
+
+// detectLinuxDistro returns the distribution family from /etc/os-release.
 func detectLinuxDistro() string {
 	output, err := os.ReadFile("/etc/os-release")
 	if err != nil {
 		return ""
 	}
+	return distroFamily(string(output))
+}
 
-	content := strings.ToLower(string(output))
-	if strings.Contains(content, "ubuntu") || strings.Contains(content, "debian") {
-		return "debian"
+func distroFamily(release string) string {
+	fields := make(map[string]string)
+	for line := range strings.Lines(release) {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			fields[key] = strings.ToLower(strings.Trim(value, `"'`))
+		}
 	}
-	if strings.Contains(content, "fedora") {
-		return "fedora"
+	// ID is specific, ID_LIKE lists related distributions from the closest one.
+	for _, id := range strings.Fields(fields["ID"] + " " + fields["ID_LIKE"]) {
+		switch {
+		case id == "debian" || id == "ubuntu":
+			return "debian"
+		case id == "rhel" || id == "centos":
+			return "rhel"
+		case id == "fedora" || id == "arch" || id == "alpine":
+			return id
+		case strings.Contains(id, "suse"):
+			return "suse"
+		}
 	}
-	if strings.Contains(content, "centos") || strings.Contains(content, "rhel") {
-		return "rhel"
-	}
-	if strings.Contains(content, "arch") {
-		return "arch"
-	}
-
 	return ""
-}
-
-func getDebianHint(name string) string {
-	return fmt.Sprintf("sudo apt-get install %s", getPackageName(name, "debian"))
-}
-
-func getFedoraHint(name string) string {
-	packages := map[string]string{
-		"make":       "make",
-		"cc":         "gcc",
-		"c++":        "gcc-c++",
-		"autoconf":   "autoconf",
-		"bison":      "bison",
-		"re2c":       "re2c",
-		"pkg-config": "pkgconfig",
-		"tar":        "tar",
-		"openssl":    "openssl-devel",
-		"libcurl":    "libcurl-devel",
-		"zlib":       "zlib-devel",
-		"libxml-2.0": "libxml2-devel",
-	}
-
-	if pkg, ok := packages[name]; ok {
-		return fmt.Sprintf("sudo dnf install %s", pkg)
-	}
-	return fmt.Sprintf("sudo dnf install %s", name)
-}
-
-func getArchHint(name string) string {
-	packages := map[string]string{
-		"make":       "base-devel",
-		"cc":         "base-devel",
-		"c++":        "base-devel",
-		"autoconf":   "autoconf",
-		"bison":      "bison",
-		"re2c":       "re2c",
-		"pkg-config": "pkgconf",
-		"tar":        "tar",
-		"openssl":    "openssl",
-		"libcurl":    "curl",
-		"zlib":       "zlib",
-		"libxml-2.0": "libxml2",
-	}
-
-	if pkg, ok := packages[name]; ok {
-		return fmt.Sprintf("sudo pacman -S %s", pkg)
-	}
-	return fmt.Sprintf("sudo pacman -S %s", name)
 }
 
 func getDarwinInstallHint(name string) string {
@@ -310,15 +285,31 @@ func getPackageName(name, distro string) string {
 		"icu-uc":     "icu", "libpng": "libpng", "libjpeg": "libjpeg-turbo", "freetype2": "freetype2", "gmp": "gmp", "iconv": "glibc", "gettext": "gettext", "libpq": "postgresql-libs", "libsodium": "libsodium", "libxslt": "libxslt", "libzip": "libzip",
 	}
 
-	var packages map[string]string
-	switch distro {
-	case "debian", "ubuntu":
-		packages = debianPackages
-	case "fedora", "rhel", "centos":
-		packages = fedoraPackages
-	case "arch":
-		packages = archPackages
-	default:
+	susePackages := map[string]string{
+		"make": "make", "cc": "gcc", "c++": "gcc-c++", "autoconf": "autoconf", "bison": "bison", "re2c": "re2c",
+		"pkg-config": "pkg-config", "tar": "tar", "gpg": "gpg2", "curl": "curl", "openssl": "libopenssl-devel",
+		"libcurl": "libcurl-devel", "zlib": "zlib-devel", "libxml-2.0": "libxml2-devel", "readline": "readline-devel",
+		"bz2": "libbz2-devel", "bzip2": "libbz2-devel", "sqlite3": "sqlite3-devel", "oniguruma": "oniguruma-devel",
+		"icu-uc": "libicu-devel", "libpng": "libpng16-compat-devel", "libjpeg": "libjpeg8-devel", "freetype2": "freetype2-devel",
+		"gmp": "gmp-devel", "iconv": "glibc-devel", "gettext": "gettext-tools", "libpq": "postgresql-devel",
+		"libsodium": "libsodium-devel", "libxslt": "libxslt-devel", "libzip": "libzip-devel",
+	}
+
+	alpinePackages := map[string]string{
+		"make": "build-base", "cc": "build-base", "c++": "build-base", "autoconf": "autoconf", "bison": "bison", "re2c": "re2c",
+		"pkg-config": "pkgconf", "tar": "tar", "gpg": "gnupg", "curl": "curl", "openssl": "openssl-dev",
+		"libcurl": "curl-dev", "zlib": "zlib-dev", "libxml-2.0": "libxml2-dev", "readline": "readline-dev",
+		"bz2": "bzip2-dev", "bzip2": "bzip2-dev", "sqlite3": "sqlite-dev", "oniguruma": "oniguruma-dev",
+		"icu-uc": "icu-dev", "libpng": "libpng-dev", "libjpeg": "libjpeg-turbo-dev", "freetype2": "freetype-dev",
+		"gmp": "gmp-dev", "iconv": "musl-dev", "gettext": "gettext-dev", "libpq": "libpq-dev",
+		"libsodium": "libsodium-dev", "libxslt": "libxslt-dev", "libzip": "libzip-dev",
+	}
+
+	packages := map[string]map[string]string{
+		"debian": debianPackages, "fedora": fedoraPackages, "rhel": fedoraPackages, "arch": archPackages,
+		"suse": susePackages, "alpine": alpinePackages,
+	}[distro]
+	if packages == nil {
 		return name
 	}
 
@@ -365,6 +356,13 @@ func packageArgs(result *DoctorResult, platform, distro string) []string {
 	if len(packageSet) == 0 {
 		return nil
 	}
+	// Build inputs that minimal systems lack and no check covers.
+	switch distro {
+	case "alpine": // Kernel headers for ext/sockets.
+		packageSet["linux-headers"] = true
+	case "suse": // configure requires awk.
+		packageSet["gawk"] = true
+	}
 
 	// Convert to sorted slice for consistent output
 	packages := make([]string, 0, len(packageSet))
@@ -373,22 +371,11 @@ func packageArgs(result *DoctorResult, platform, distro string) []string {
 	}
 	sort.Strings(packages)
 
-	// Build command based on distro
-	var cmd []string
-	switch distro {
-	case "debian", "ubuntu":
-		cmd = []string{"sudo", "apt-get", "install", "-y"}
-	case "fedora":
-		cmd = []string{"sudo", "dnf", "install", "-y"}
-	case "rhel", "centos":
-		cmd = []string{"sudo", "yum", "install", "-y"}
-	case "arch":
-		cmd = []string{"sudo", "pacman", "-S", "--noconfirm"}
-	default:
+	manager := packageManagers[distro]
+	if manager == nil {
 		return nil
 	}
-
-	return append(cmd, packages...)
+	return append(slices.Clone(manager), packages...)
 }
 
 // macOSArgs returns brew install command for macOS.

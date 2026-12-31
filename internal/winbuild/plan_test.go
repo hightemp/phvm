@@ -14,7 +14,7 @@ import (
 )
 
 func TestWindowsProfiles(t *testing.T) {
-	for series, vs := range map[string]int{"8.2": 16, "8.3": 16, "8.4": 17, "8.5": 17, "8.6": 18} {
+	for series, vs := range map[string]int{"7.0": 14, "7.1": 14, "7.2": 15, "7.3": 15, "7.4": 15, "8.0": 16, "8.1": 16, "8.2": 16, "8.3": 16, "8.4": 17, "8.5": 17, "8.6": 18} {
 		t.Run(series, func(t *testing.T) {
 			for _, profile := range []string{"minimal", "common", "full"} {
 				p, err := NewPlan(series+".1", profile, nil, nil)
@@ -34,7 +34,7 @@ func TestWindowsProfiles(t *testing.T) {
 					}
 					seen[a.Name] = true
 				}
-				for lib, required := range map[string]bool{"ICU": profile == "full", "openssl": profile != "minimal", "libcurl": profile != "minimal", "libzip": profile == "full"} {
+				for lib, required := range map[string]bool{"ICU": profile == "full", "openssl": profile != "minimal", "libffi": false, "libcurl": profile != "minimal", "libzip": profile == "full" && vs > 14} {
 					if slices.ContainsFunc(p.libs, func(a archive) bool { return strings.HasPrefix(a.Name, lib+"-") }) != required {
 						t.Errorf("%s: wrong dependency selection for %s", profile, lib)
 					}
@@ -71,7 +71,7 @@ func TestWindowsOverrides(t *testing.T) {
 			t.Errorf("accepted %q", bad)
 		}
 	}
-	if _, err := NewPlan("7.4", "minimal", nil, nil); err == nil {
+	if _, err := NewPlan("5.6", "minimal", nil, nil); err == nil {
 		t.Fatal("unsupported branch accepted")
 	}
 }
@@ -179,6 +179,22 @@ func TestManagedIniSearch(t *testing.T) {
 		}
 		if !tt.valid && string(data) != tt.source {
 			t.Error("unexpected php-src layout modified")
+		}
+	}
+}
+
+func TestBuildToolsComponents(t *testing.T) {
+	for series, want := range map[string]struct {
+		major     int
+		component string
+	}{"7.0": {15, "VC.140"}, "7.4": {15, "VC.Tools.x86.x64"}, "8.0": {16, "Windows10SDK.19041"}, "8.4": {17, "VC.ATL"}, "8.6": {18, "Windows11SDK.26100"}} {
+		p, err := NewPlan(series, "minimal", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		major, components := p.components()
+		if major != want.major || !slices.Contains(components, want.component) || !slices.Contains(components, "CoreBuildTools") {
+			t.Errorf("%s: %d %v", series, major, components)
 		}
 	}
 }

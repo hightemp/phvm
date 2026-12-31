@@ -51,7 +51,7 @@ func (p *Paths) OpenVersion(version string, create bool) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range []string{"bin", "etc", ".phvm-metadata.json", filepath.Join("bin", PHPBinary()), filepath.Join("bin", "composer"), filepath.Join("bin", "phpize"), filepath.Join("bin", "php-config"), filepath.Join("etc", "php.ini"), filepath.Join("etc", "conf.d")} {
+	for _, name := range []string{"bin", "etc", ".phvm-metadata.json", filepath.Join("bin", PHPBinary()), filepath.Join("bin", "composer"), filepath.Join("bin", "composer.bat"), filepath.Join("bin", "phpize"), filepath.Join("bin", "php-config"), filepath.Join("etc", "php.ini"), filepath.Join("etc", "conf.d")} {
 		info, err := root.Lstat(name)
 		if os.IsNotExist(err) {
 			continue

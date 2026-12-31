@@ -33,7 +33,7 @@ func (m *Manager) update(ctx context.Context, phpVersion string) error {
 		return err
 	}
 	defer versionRoot.Close()
-	for _, name := range []string{core.PHPBinary(), "composer"} {
+	for _, name := range []string{core.PHPBinary(), filepath.Base(launcherFile())} {
 		if info, err := versionRoot.Stat(filepath.Join("bin", name)); err != nil || !info.Mode().IsRegular() {
 			return fmt.Errorf("%s not installed for PHP %s", name, phpVersion)
 		}

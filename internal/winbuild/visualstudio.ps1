@@ -4,9 +4,9 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 # phvm can inherit PowerShell 7's module path even though this child runs
 # Windows PowerShell. Use its own built-in cmdlets for signature verification.
-$env:PSModulePath = "$PSHOMEModules"
+$env:PSModulePath = "$PSHOME\Modules"
 $major = [int]$env:PHVM_VS_MAJOR
-if ($major -notin 16,17,18) { throw 'Unsupported Visual Studio channel' }
+if ($major -notin 15,16,17,18) { throw 'Unsupported Visual Studio channel' }
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $range = "[$major,$($major+1))"
 $instance = $null
@@ -18,9 +18,8 @@ $signature = Get-AuthenticodeSignature -LiteralPath $setup
 if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation,') {
     throw 'Build Tools Authenticode verification failed'
 }
-$components = @('CoreBuildTools', 'VC.Tools.x86.x64', 'VC.ATL')
-if ($major -ge 18) { $components += 'Windows11SDK.22621' }
-else { $components += 'Windows10SDK.19041' }
+$components = @($env:PHVM_VS_COMPONENTS -split ' ')
+if (-not $components -or $components -notmatch '^[A-Za-z0-9.]+$') { throw 'Invalid Visual Studio component list' }
 $arguments = @('--wait', '--norestart', '--nocache', '--quiet')
 if ($instance) {
     $arguments = @('modify', '--installPath', ('"' + $instance + '"')) + $arguments

@@ -136,7 +136,7 @@ func (m *Manager) install(ctx context.Context, phpVersion, requested string) err
 		return fmt.Errorf("publish Composer for PHP %s: %w", phpVersion, err)
 	}
 	wrapper := m.launcher(phpVersion, pharPath)
-	if err := fsutil.AtomicWriteRoot(root, filepath.Join("bin", "composer"), wrapper, 0755); err != nil {
+	if err := fsutil.AtomicWriteRoot(root, launcherFile(), wrapper, 0755); err != nil {
 		var restoreErr error
 		if backup != "" {
 			restoreErr = storage.Rename(backup, pharName)
@@ -242,7 +242,7 @@ func (m *Manager) enable(ctx context.Context, phpVersion string) error {
 	// Create wrapper script
 	wrapper := m.launcher(phpVersion, pharPath)
 
-	if err := fsutil.AtomicWriteRoot(root, filepath.Join("bin", "composer"), wrapper, 0755); err != nil {
+	if err := fsutil.AtomicWriteRoot(root, launcherFile(), wrapper, 0755); err != nil {
 		return fmt.Errorf("create composer wrapper: %w", err)
 	}
 
@@ -269,7 +269,7 @@ func (m *Manager) disable(ctx context.Context, phpVersion string) error {
 		return err
 	}
 	defer root.Close()
-	if err := root.Remove(filepath.Join("bin", "composer")); err != nil && !os.IsNotExist(err) {
+	if err := root.Remove(launcherFile()); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove composer: %w", err)
 	}
 
@@ -284,7 +284,7 @@ func (m *Manager) IsInstalled(phpVersion string) bool {
 		return false
 	}
 	defer root.Close()
-	_, err = root.Stat(filepath.Join("bin", "composer"))
+	_, err = root.Stat(launcherFile())
 	return err == nil
 }
 

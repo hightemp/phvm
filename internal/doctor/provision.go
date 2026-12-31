@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -23,7 +24,7 @@ func windowsChecks(ctx context.Context, opts Options) (*DoctorResult, error) {
 		return nil, err
 	}
 	result := &DoctorResult{PHPVersion: opts.PHPVersion, Profile: opts.Profile,
-		Environment: fmt.Sprintf("Build environment:\n  Target=Windows x64 NTS (vs%d)\n  Private dependencies=%s and %d library archives (verified at build time)\n", plan.VS, winbuild.SDKVersion, plan.DependencyCount())}
+		Environment: fmt.Sprintf("Build environment:\n  Target=Windows x64 NTS (%s)\n  Private dependencies=%s and %d library archives (verified at build time)\n", plan.CRT(), winbuild.SDKVersion, plan.DependencyCount())}
 	vc, err := plan.Probe(ctx)
 	tools := CheckResult{Name: "MSVC, ATL and Windows SDK", Path: vc, Required: true, Found: err == nil}
 	if err != nil {
@@ -35,11 +36,12 @@ func windowsChecks(ctx context.Context, opts Options) (*DoctorResult, error) {
 		}
 	}
 	result.Checks = append(result.Checks, tools)
-	for _, name := range []string{"tar.exe", "cscript.exe", "gpg.exe"} {
+	for _, name := range []string{process.Tar(), "cscript.exe", "gpg.exe"} {
 		path, err := exec.LookPath(name)
+		name = filepath.Base(name)
 		result.Checks = append(result.Checks, CheckResult{Name: name, Path: path, Found: err == nil, Required: name != "gpg.exe" || opts.GPGRequired})
 	}
-	space := CheckResult{Name: "Build space (TEMP)", Path: os.TempDir(), Required: true, Found: true}
+	space := CheckResult{Name: "Build space", Path: winbuild.WorkBase(), Required: true, Found: true}
 	if err := resources.RequireSpace(space.Path, "Windows source and SDK extraction", 3<<30, resources.FreeDiskSpace); err != nil {
 		space.Found = false
 		space.ProblemKind = "windows"
@@ -84,31 +86,67 @@ func Ensure(ctx context.Context, opts Options, client *remote.Client, fix bool) 
 	if result.AllOK {
 		return result, nil
 	}
-	if err := installPackages(ctx, result); err != nil {
-		return nil, err
+	// Library probes need a compiler, so more missing packages may be found
+	// once it is installed. Stop when a round has nothing new to add.
+	previous := ""
+	for !result.AllOK {
+		packages, err := missingPackages(result)
+		if err != nil {
+			return nil, err
+		}
+		command := strings.Join(packages, " ")
+		if command == "" || command == previous {
+			break
+		}
+		previous = command
+		if err := installPackages(ctx, packages); err != nil {
+			return nil, err
+		}
+		if result, err = CheckFor(ctx, opts); err != nil {
+			return nil, err
+		}
 	}
-	return CheckFor(ctx, opts)
+	return result, nil
 }
 
-func installPackages(ctx context.Context, result *DoctorResult) error {
+// missingPackages returns the package manager command for required checks.
+func missingPackages(result *DoctorResult) ([]string, error) {
 	required := &DoctorResult{}
 	for _, c := range result.Checks {
 		if !c.Required || !needsPackage(c) {
 			continue
 		}
 		if runtime.GOOS == "darwin" && (c.Name == "cc" || c.Name == "make" || c.Name == "c++") {
-			return fmt.Errorf("install Xcode Command Line Tools with xcode-select --install, then retry")
+			return nil, fmt.Errorf("install Xcode Command Line Tools with xcode-select --install, then retry")
 		}
 		required.Checks = append(required.Checks, c)
 	}
-	argv := packageArgs(required, runtime.GOOS, detectLinuxDistro())
-	if len(argv) == 0 {
-		return nil
+	return packageArgs(required, runtime.GOOS, detectLinuxDistro()), nil
+}
+
+func installPackages(ctx context.Context, argv []string) error {
+	err := runPackageManager(ctx, argv)
+	if err == nil || ctx.Err() != nil {
+		return err
 	}
+	preparations := packagePreparations[detectLinuxDistro()]
+	if runtime.GOOS != "linux" || len(preparations) == 0 {
+		return err
+	}
+	log.Warn("Package installation failed; refreshing package sources and retrying")
+	for _, command := range preparations {
+		if err := runPackageManager(ctx, command); err != nil {
+			return err
+		}
+	}
+	return runPackageManager(ctx, argv)
+}
+
+func runPackageManager(ctx context.Context, argv []string) error {
 	if argv[0] == "sudo" && os.Geteuid() == 0 {
 		argv = argv[1:]
 	}
-	log.Info("Installing required packages: %s", strings.Join(argv, " "))
+	log.Info("Running: %s", strings.Join(argv, " "))
 	cmd := process.InteractiveCommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {

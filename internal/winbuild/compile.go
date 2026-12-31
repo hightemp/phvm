@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -28,42 +29,125 @@ func (p Plan) BuildFlags(final string, jobs int) ([]string, error) {
 	return append([]string{"--with-prefix=" + final, "--with-config-file-scan-dir=" + filepath.Join(final, "etc", "conf.d"), "--with-mp=" + strconv.Itoa(jobs)}, p.Flags...), nil
 }
 
-// Compile runs the official SDK task runner from a fresh PHP source tree.
-func (p Plan) Compile(ctx context.Context, source string, flags []string, output io.Writer) error {
-	if !safeWork.MatchString(source) {
-		return fmt.Errorf("PHP SDK requires a simple temporary path; set TEMP to a directory without spaces or special characters")
-	}
+// Compile configures and builds a fresh PHP source tree. final is the published
+// installation path, already present in flags.
+func (p Plan) Compile(ctx context.Context, source, final string, flags []string, output io.Writer) error {
 	if err := os.MkdirAll(filepath.Join(filepath.Dir(source), "deps"), 0700); err != nil {
 		return err
 	}
 	if err := configureIni(source); err != nil {
 		return err
 	}
+	if err := checkOptions(source, flags); err != nil {
+		return err
+	}
+	if p.Series == "7.0" {
+		if err := linkCurlDependencies(source); err != nil {
+			return err
+		}
+	}
+	vc, err := p.findTools(ctx)
+	if err != nil {
+		return err
+	}
+	// cmd.exe, cscript and nmake read files in legacy code pages. Configure
+	// other paths with a placeholder and put UTF-8 bytes in the C header.
+	args := flags
+	if !ascii(final) {
+		args = make([]string, len(flags))
+		for n, flag := range flags {
+			args[n] = strings.ReplaceAll(flag, final, placeholderPrefix)
+		}
+	}
+	log.Info("Compiling PHP from source with MSVC (%s x64 NTS) and %s", p.CRT(), SDKVersion)
+	configured, err := p.configure(ctx, vc, source, "call buildconf.bat || exit /b 1\r\n", args, output)
+	if err != nil {
+		return err
+	}
+	if err := checkConfigured(source, configured, flags); err != nil {
+		return fmt.Errorf("configure: %w", err)
+	}
+	if !ascii(final) {
+		if err := embedPrefix(source, final); err != nil {
+			return err
+		}
+	}
+	return p.run(ctx, vc, source, "nmake /NOLOGO || exit /b 3\r\nnmake /NOLOGO build-devel || exit /b 4\r\n", output)
+}
+
+// configure runs configure.js and returns its complete output.
+func (p Plan) configure(ctx context.Context, vc, source, prepare string, flags []string, output io.Writer) ([]byte, error) {
 	var task strings.Builder
-	task.WriteString("@echo off\r\nsetlocal DisableDelayedExpansion\r\ncall buildconf.bat || exit /b 1\r\n")
+	task.WriteString(prepare)
 	task.WriteString("cscript.exe /nologo /e:jscript configure.js")
 	for _, flag := range flags {
 		if strings.ContainsAny(flag, "\r\n\x00\"%!&|<>^") {
-			return fmt.Errorf("unsupported Windows configure argument")
+			return nil, fmt.Errorf("unsupported Windows configure argument")
 		}
 		task.WriteString(" \"" + flag + "\"")
 	}
-	// Some php-src releases warn and exit 0 for an unknown switch. Fail
-	// here, before spending time compiling a different configuration.
+	// Some php-src releases warn and exit 0 for an unknown switch.
 	task.WriteString(" >phvm-configure.log 2>&1\r\nif errorlevel 1 (type phvm-configure.log & exit /b 2)\r\n")
-	task.WriteString("type phvm-configure.log\r\nfindstr /c:\"invalid, and therefore ignored\" phvm-configure.log >nul && exit /b 2\r\n")
-	task.WriteString("nmake /NOLOGO || exit /b 3\r\nnmake /NOLOGO build-devel || exit /b 4\r\n")
-	if err := os.WriteFile(filepath.Join(source, "phvm-task.bat"), []byte(task.String()), 0600); err != nil {
+	task.WriteString("type phvm-configure.log\r\nfindstr /c:\"invalid, and therefore ignored\" phvm-configure.log >nul && exit /b 2\r\nexit /b 0\r\n")
+	if err := p.run(ctx, vc, source, task.String(), output); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(source)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.ReadFile("phvm-configure.log")
+}
+
+// run executes a batch task with the selected compiler and the PHP SDK, which
+// is unpacked next to dir.
+func (p Plan) run(ctx context.Context, vc, dir, task string, output io.Writer) error {
+	if !safeWork.MatchString(dir) {
+		return fmt.Errorf("PHP SDK requires a simple build path, got %q", dir)
+	}
+	tmp := filepath.Join(filepath.Dir(dir), "tmp")
+	if err := os.MkdirAll(tmp, 0700); err != nil {
 		return err
 	}
-	log.Info("Compiling PHP from source with MSVC (vs%d x64 NTS) and %s", p.VS, SDKVersion)
-	cmd := process.CommandContext(ctx, systemTool("cmd.exe"), "/d", "/c", `..\sdk\phpsdk-starter.bat`, "-c", fmt.Sprintf("vs%d", p.VS), "-a", "x64", "-t", "phvm-task.bat")
-	cmd.Dir = source
+	script := "@echo off\r\nsetlocal DisableDelayedExpansion\r\n" + callCompiler +
+		"call ..\\sdk\\bin\\phpsdk_setvars.bat\r\n" + task
+	if err := os.WriteFile(filepath.Join(dir, "phvm-task.bat"), []byte(script), 0600); err != nil {
+		return err
+	}
+	cmd := process.CommandContext(ctx, systemTool("cmd.exe"), "/d", "/c", "phvm-task.bat")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), p.compilerEnvironment(vc, dir)...)
+	cmd.Env = append(cmd.Env, "TEMP="+tmp, "TMP="+tmp)
 	cmd.Stdout, cmd.Stderr = output, output
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("run Windows SDK configure/nmake: %w", err)
 	}
 	return nil
+}
+
+// PHP 7.0 predates the published static libcurl. Link the same libraries that
+// PHP 7.1 checks for libcurl newer than 7.59.
+func linkCurlDependencies(source string) error {
+	root, err := os.OpenRoot(source)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	file := filepath.Join("ext", "curl", "config.w32")
+	data, err := root.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	marker := []byte(`CHECK_LIB("winmm.lib", "curl", PHP_CURL)`)
+	if bytes.Count(data, marker) != 1 {
+		return fmt.Errorf("unrecognized PHP 7.0 curl configuration")
+	}
+	patched := slices.Clone(marker)
+	for _, lib := range []string{"normaliz.lib", "libssh2.lib", "nghttp2.lib"} {
+		patched = append(patched, []byte(` && CHECK_LIB("`+lib+`", "curl", PHP_CURL)`)...)
+	}
+	return fsutil.AtomicWriteRoot(root, file, bytes.Replace(data, marker, patched, 1), 0600)
 }
 
 // Windows PHP ignores PHP_CONFIG_FILE_PATH. Add the version's etc directory
@@ -117,6 +201,7 @@ func Stage(source, candidate string) error {
 			sdkDir = filepath.Join(out, name)
 			continue
 		}
+		// The debugger and CGI are built only on request.
 		if name != "php.exe" && name != "php-cgi.exe" && name != "phpdbg.exe" && !strings.HasSuffix(name, ".dll") {
 			continue
 		}

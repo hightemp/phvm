@@ -4,9 +4,14 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+
+	"github.com/hightemp/phvm/internal/fsutil"
 )
 
 // InstalledManager manages installed PHP versions.
@@ -94,7 +99,7 @@ func (m *InstalledManager) IsInstalled(version string) bool {
 			if _, err := hex.DecodeString(metadata.InstallationID); err != nil {
 				return false
 			}
-			for _, name := range RequiredPHPFiles() {
+			for _, name := range RequiredPHPFiles(version) {
 				info, err := root.Lstat(filepath.FromSlash(name))
 				if err != nil || !info.Mode().IsRegular() {
 					return false
@@ -126,6 +131,27 @@ func (m *InstalledManager) RemoveContext(ctx context.Context, version string) er
 	return m.paths.WithStateLock(ctx, func(context.Context) error { return m.remove(version) })
 }
 
+// checkNotRunning refuses to touch a version with loaded programs or DLLs.
+// Windows allows renaming their directory but denies write access to the files.
+func checkNotRunning(root *os.Root, version string) error {
+	for _, pattern := range []string{"bin/*.exe", "bin/*.dll", "ext/*.dll"} {
+		files, err := fs.Glob(root.FS(), version+"/"+pattern)
+		if err != nil {
+			return err
+		}
+		for _, name := range files {
+			file, err := root.OpenFile(filepath.FromSlash(name), os.O_RDWR, 0)
+			if err != nil {
+				return fmt.Errorf("PHP %s is in use; close its processes and retry: %w", version, err)
+			}
+			if err := file.Close(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (m *InstalledManager) remove(version string) error {
 	version, err := NormalizeInstalledVersion(version)
 	if err != nil {
@@ -136,7 +162,27 @@ func (m *InstalledManager) remove(version string) error {
 		return err
 	}
 	defer root.Close()
-	return root.RemoveAll(version)
+	if runtime.GOOS == "windows" {
+		if err := checkNotRunning(root, version); err != nil {
+			return err
+		}
+	}
+	// Rename first, so an interrupted deletion never looks like a valid version.
+	trash := ".php-remove-" + fsutil.RandomSuffix()
+	if err := root.Rename(version, trash); err != nil {
+		return fmt.Errorf("move PHP %s: %w", version, err)
+	}
+	// The version is gone at this point. Leftovers are retried on the next call.
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".php-remove-") {
+			_ = root.RemoveAll(entry.Name())
+		}
+	}
+	return nil
 }
 
 // GetVersionInfo returns information about an installed version.
@@ -186,9 +232,10 @@ type VersionInfo struct {
 }
 
 // RequiredPHPFiles lists files a ready installation must provide on this OS.
-func RequiredPHPFiles() []string {
+func RequiredPHPFiles(version string) []string {
 	if runtime.GOOS == "windows" {
-		return []string{"bin/php8.dll", "SDK/phpize.bat", "SDK/lib/php8.lib", "SDK/include/main/php.h", "SDK/include/Zend/zend_modules.h", "etc/php.ini"}
+		major, _, _ := strings.Cut(version, ".")
+		return []string{"bin/php" + major + ".dll", "SDK/phpize.bat", "SDK/lib/php" + major + ".lib", "SDK/include/main/php.h", "SDK/include/Zend/zend_modules.h", "etc/php.ini"}
 	}
 	return []string{"bin/phpize", "bin/php-config", "etc/php.ini", "include/php/Zend/zend_modules.h"}
 }

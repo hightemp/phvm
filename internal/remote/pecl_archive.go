@@ -138,8 +138,9 @@ func (api *PECLAPI) GetManifest(ctx context.Context, name, version string) (*PEC
 		if _, err := hex.DecodeString(hash); err != nil {
 			return err
 		}
-		if _, ok := manifest.Files[name]; ok {
-			return fmt.Errorf("duplicate PECL manifest file: %s", name)
+		// Some published packages list a file twice; only a conflict is unsafe.
+		if previous, ok := manifest.Files[name]; ok && previous != hash {
+			return fmt.Errorf("conflicting PECL manifest entries: %s", name)
 		}
 		manifest.Files[name] = hash
 		return nil
@@ -243,7 +244,10 @@ func ValidatePECLArchive(ctx context.Context, filename, name, version string, ma
 		if err := safeArchivePath(entry); err != nil {
 			return err
 		}
-		if seen[entry] {
+		// A repeated regular file is safe with a channel manifest: each copy must
+		// match the same published checksum.
+		repeatable := manifest != nil && header.Typeflag == tar.TypeReg && strings.Contains(entry, "/")
+		if seen[entry] && !repeatable {
 			return fmt.Errorf("duplicate PECL archive entry: %s", entry)
 		}
 		seen[entry] = true

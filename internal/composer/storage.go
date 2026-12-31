@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/hightemp/phvm/internal/core"
@@ -27,9 +28,33 @@ func (m *Manager) PHPPharPath(version string) string {
 }
 
 func (m *Manager) launcher(version, phar string) []byte {
+	if runtime.GOOS == "windows" {
+		return []byte(windowsLauncher(version))
+	}
 	php := filepath.Join(m.paths.VersionBin(version), core.PHPBinary())
 	quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
 	return []byte(fmt.Sprintf("#!/bin/sh\nexec %s %s \"$@\"\n", quote(php), quote(phar)))
+}
+
+func launcherFile() string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join("bin", "composer.bat")
+	}
+	return filepath.Join("bin", "composer")
+}
+
+// windowsLauncher uses only paths relative to itself: cmd.exe reads batch files
+// in a legacy code page, which breaks literal non-ASCII directories. The file
+// is reached through versions\php\X.Y.Z\bin or through the current\bin junction.
+// The final path is normalized because PHP resolves the junction before "..".
+func windowsLauncher(version string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(`@echo off
+setlocal DisableDelayedExpansion
+set "PHVM_PHAR=%~dp0..\..\..\..\tools\composer\VERSION\composer.phar"
+if not exist "%PHVM_PHAR%" set "PHVM_PHAR=%~dp0..\..\tools\composer\VERSION\composer.phar"
+for %%I in ("%PHVM_PHAR%") do set "PHVM_PHAR=%%~fI"
+"%~dp0php.exe" "%PHVM_PHAR%" %*
+`, "VERSION", version), "\n", "\r\n")
 }
 
 func (m *Manager) legacyLauncher(version, phar string) []byte {
@@ -112,7 +137,7 @@ func (m *Manager) migrateLegacy(ctx context.Context, replacement string) error {
 		if err != nil {
 			return err
 		}
-		launcherPath := filepath.Join("bin", "composer")
+		launcherPath := launcherFile()
 		data, err := versionRoot.ReadFile(launcherPath)
 		if os.IsNotExist(err) && replacement == "" {
 			_ = versionRoot.Close()

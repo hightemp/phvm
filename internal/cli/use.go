@@ -2,8 +2,11 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -125,6 +128,20 @@ var whichCmd = &cobra.Command{
 	},
 }
 
+// windowsExecutable applies the extensions that cmd.exe can launch.
+func windowsExecutable(root *os.Root, name string) (string, error) {
+	extensions := []string{".exe", ".bat", ".cmd"}
+	if slices.Contains(extensions, strings.ToLower(filepath.Ext(name))) {
+		return name, nil
+	}
+	for _, ext := range extensions {
+		if _, err := root.Lstat(filepath.Join("bin", name+ext)); err == nil {
+			return name + ext, nil
+		}
+	}
+	return "", fmt.Errorf("binary %s is unavailable or not executable", name)
+}
+
 func installedBinaryPath(paths *core.Paths, version, binary string) (string, error) {
 	if err := fsutil.ValidateName(binary); err != nil {
 		return "", err
@@ -134,6 +151,11 @@ func installedBinaryPath(paths *core.Paths, version, binary string) (string, err
 		return "", err
 	}
 	defer root.Close()
+	if runtime.GOOS == "windows" {
+		if binary, err = windowsExecutable(root, binary); err != nil {
+			return "", err
+		}
+	}
 	info, err := root.Lstat(filepath.Join("bin", binary))
 	if err != nil {
 		return "", fmt.Errorf("binary %s is unavailable: %w", binary, err)

@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf16"
 )
 
 const projectVersionFile = ".php-version"
@@ -30,6 +33,31 @@ func findProjectPHPVersion() (string, string, error) {
 		}
 	}
 	return "", "", fmt.Errorf("no %s found from %s; specify a version with phvm use <version>", projectVersionFile, cwd)
+}
+
+// decodeProjectVersion accepts UTF-8 and the byte order marks that Windows
+// PowerShell writes for UTF-8 and UTF-16 files.
+func decodeProjectVersion(data []byte) (string, error) {
+	if text, ok := bytes.CutPrefix(data, []byte("\xef\xbb\xbf")); ok {
+		return string(text), nil
+	}
+	var order binary.ByteOrder
+	switch {
+	case bytes.HasPrefix(data, []byte("\xff\xfe")):
+		order = binary.LittleEndian
+	case bytes.HasPrefix(data, []byte("\xfe\xff")):
+		order = binary.BigEndian
+	default:
+		return string(data), nil
+	}
+	if len(data)%2 != 0 {
+		return "", errors.New("incomplete UTF-16 text")
+	}
+	units := make([]uint16, 0, len(data)/2)
+	for n := 2; n < len(data); n += 2 {
+		units = append(units, order.Uint16(data[n:]))
+	}
+	return string(utf16.Decode(units)), nil
 }
 
 func readProjectVersionAt(dir string) (string, bool, error) {
@@ -63,7 +91,11 @@ func readProjectVersionAt(dir string) (string, bool, error) {
 	if len(data) > maxProjectVersionBytes {
 		return "", true, fmt.Errorf("%s is too large", path)
 	}
-	value := strings.TrimSpace(string(data))
+	text, err := decodeProjectVersion(data)
+	if err != nil {
+		return "", true, fmt.Errorf("read %s: %w", path, err)
+	}
+	value := strings.TrimSpace(text)
 	if value == "" {
 		return "", true, fmt.Errorf("%s is empty", path)
 	}

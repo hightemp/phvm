@@ -4,12 +4,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/hightemp/phvm/internal/core"
 	"github.com/hightemp/phvm/internal/log"
 	"github.com/hightemp/phvm/internal/ui"
+	"github.com/hightemp/phvm/internal/winbuild"
 )
 
 var lsCmd = &cobra.Command{
@@ -42,6 +46,10 @@ var lsCmd = &cobra.Command{
 		if err != nil && !errors.Is(err, core.ErrAliasNotFound) {
 			return fmt.Errorf("read default alias: %w", err)
 		}
+		// The alias may name a branch or another alias.
+		if resolved, err := installed.Resolve("default"); err == nil && defaultVer != "" {
+			defaultVer = resolved
+		}
 
 		logger := log.New(cmd.OutOrStdout(), log.LevelNormal)
 		logger.SetNoColor(!effectiveConfig.General.Color)
@@ -52,65 +60,90 @@ var lsCmd = &cobra.Command{
 }
 
 var lsRemoteCmd = &cobra.Command{
-	Use:   "ls-remote",
+	Use:   "ls-remote [version]",
 	Short: "List available PHP versions",
-	Long: `List PHP versions available for installation from php.net.
+	Long: `List every PHP release available for installation from php.net.
 
-By default, shows the latest version for each supported branch.
-Use --all to attempt to fetch more versions (may be slow).`,
-	Args: cobra.NoArgs,
+Without an argument, releases are grouped by branch. With a major version or a
+branch, or with --all, each X.Y.Z version is printed on its own line.
+
+Examples:
+  phvm ls-remote
+  phvm ls-remote 8.3
+  phvm ls-remote 8 --limit 3
+  phvm ls-remote --all`,
+	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		all, _ := cmd.Flags().GetBool("all")
 		limit, _ := cmd.Flags().GetInt("limit")
+		if limit < 0 {
+			return fmt.Errorf("--limit must not be negative")
+		}
+		prefix := ""
+		if len(args) > 0 {
+			prefix = args[0]
+		}
 
 		paths := GetPaths()
-		client := getClient(paths)
-		api := getAPI(client)
+		api := getAPI(getClient(paths))
+		log.Info("Fetching available versions...")
+		versions, err := api.GetAvailableVersions(cmd.Context(), prefix)
+		if err != nil {
+			return fmt.Errorf("fetch PHP versions: %w", err)
+		}
+		branches, grouped := groupByBranch(versions, limit)
 		palette := commandPalette(cmd, cmd.OutOrStdout())
-
-		if all {
-			log.Info("Fetching all available versions...")
-			versions, err := api.GetAvailableVersions(cmd.Context(), limit)
-			if err != nil {
-				return fmt.Errorf("fetch PHP versions: %w", err)
+		if all || prefix != "" {
+			for _, branch := range branches {
+				for _, version := range grouped[branch] {
+					fmt.Fprintln(cmd.OutOrStdout(), palette.Text(ui.Value, version))
+				}
 			}
-
-			for _, v := range versions {
-				fmt.Fprintln(cmd.OutOrStdout(), palette.Text(ui.Value, v))
+			return nil
+		}
+		supported, err := api.GetSupportedVersions(cmd.Context())
+		if err != nil {
+			return fmt.Errorf("fetch supported PHP branches: %w", err)
+		}
+		for _, branch := range branches {
+			var notes []string
+			if slices.Contains(supported, branch) {
+				notes = append(notes, "supported")
 			}
-		} else {
-			log.Info("Fetching latest versions...")
-			releases, err := api.GetLatestReleases(cmd.Context())
-			if err != nil {
-				return fmt.Errorf("fetch PHP releases: %w", err)
+			if runtime.GOOS == "windows" && !winbuild.Supports(branch) {
+				notes = append(notes, "not available on Windows")
 			}
-
-			// Sort by major version
-			var majors []string
-			for m := range releases {
-				majors = append(majors, m)
+			heading := palette.Text(ui.Name, "PHP "+branch)
+			if len(notes) > 0 {
+				heading += " " + palette.Text(ui.Muted, "("+strings.Join(notes, ", ")+")")
 			}
-			core.SortVersions(majors)
-
-			for _, major := range majors {
-				release := releases[major]
-				fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", palette.Text(ui.Name, "PHP "+major), palette.Text(ui.Value, release.Version))
-			}
-
-			// Show supported versions
-			supported, err := api.GetSupportedVersions(cmd.Context())
-			if err != nil {
-				return fmt.Errorf("fetch supported PHP branches: %w", err)
-			}
-			if len(supported) > 0 {
-				fmt.Fprintln(cmd.OutOrStdout(), "\n"+palette.Text(ui.Heading, "Supported branches:"), palette.Text(ui.Value, fmt.Sprint(supported)))
+			fmt.Fprintln(cmd.OutOrStdout(), heading)
+			// Ten versions per line fit an 80-column terminal.
+			for chunk := range slices.Chunk(grouped[branch], 10) {
+				fmt.Fprintln(cmd.OutOrStdout(), "  "+palette.Text(ui.Value, strings.Join(chunk, " ")))
 			}
 		}
 		return nil
 	},
 }
 
+// groupByBranch splits sorted versions into X.Y branches, keeping their order.
+func groupByBranch(versions []string, limit int) ([]string, map[string][]string) {
+	var branches []string
+	grouped := make(map[string][]string)
+	for _, version := range versions {
+		branch := version[:strings.LastIndexByte(version, '.')]
+		if grouped[branch] == nil {
+			branches = append(branches, branch)
+		}
+		if limit == 0 || len(grouped[branch]) < limit {
+			grouped[branch] = append(grouped[branch], version)
+		}
+	}
+	return branches, grouped
+}
+
 func init() {
-	lsRemoteCmd.Flags().Bool("all", false, "Fetch all available versions")
-	lsRemoteCmd.Flags().Int("limit", 10, "Maximum versions per major version")
+	lsRemoteCmd.Flags().Bool("all", false, "Print every version on its own line")
+	lsRemoteCmd.Flags().Int("limit", 0, "Newest versions to show per branch (0: all)")
 }

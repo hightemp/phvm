@@ -2,11 +2,13 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/hightemp/phvm/internal/ext"
+	"github.com/hightemp/phvm/internal/fsutil"
 	"github.com/hightemp/phvm/internal/log"
 	"github.com/hightemp/phvm/internal/redact"
 	"github.com/hightemp/phvm/internal/ui"
@@ -168,7 +170,28 @@ Examples:
 			SHA256:      sha256sum,
 		}
 
-		if err := installer.Install(cmd.Context(), opts); err != nil {
+		if err := fsutil.ValidateName(extName); err != nil {
+			return fmt.Errorf("failed to install extension: %w", err)
+		}
+		logName := "ext-" + strings.ToLower(extName) + "-" + phpVersion
+		logPath := paths.LogFile(logName)
+		var logSink io.Writer
+		logFile, err := openBuildLog(paths, logName)
+		if err != nil {
+			log.Warn("Failed to create log file: %s", redact.Text(err.Error()))
+			logPath = ""
+		} else {
+			defer logFile.Close()
+			logSink = logFile
+		}
+		diagnostics := newBuildDiagnostics(logSink)
+		installer.SetLogWriter(diagnostics)
+		err = installer.Install(cmd.Context(), opts)
+		flushErr := diagnostics.Flush()
+		if err != nil {
+			if stage := extensionStage(err); stage != "" {
+				err = &installBuildError{cause: err, outputErr: flushErr, stage: stage, detail: diagnostics.cause(), logPath: logPath}
+			}
 			return fmt.Errorf("failed to install extension: %w", err)
 		}
 		return nil

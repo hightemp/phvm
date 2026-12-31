@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -22,8 +23,18 @@ type Environment []string
 // Current snapshots the process environment, replacing keys with explicit overrides.
 func Current(overrides ...string) Environment {
 	values := make(map[string]string)
+	names := make(map[string]string)
 	for _, item := range append(os.Environ(), overrides...) {
-		if key, value, ok := strings.Cut(item, "="); ok {
+		// Windows adds per-drive entries such as "=C:=C:\dir" with an empty name.
+		if key, value, ok := strings.Cut(item, "="); ok && key != "" {
+			name := key
+			if runtime.GOOS == "windows" {
+				name = strings.ToUpper(key)
+			}
+			if previous, found := names[name]; found {
+				key = previous
+			}
+			names[name] = key
 			values[key] = value
 		}
 	}
@@ -42,7 +53,8 @@ func Current(overrides ...string) Environment {
 // Value returns a snapshot's variable, using fallback for an empty/unset value.
 func (e Environment) Value(key, fallback string) string {
 	for _, item := range e {
-		if value, ok := strings.CutPrefix(item, key+"="); ok && value != "" {
+		name, value, _ := strings.Cut(item, "=")
+		if value != "" && (name == key || runtime.GOOS == "windows" && strings.EqualFold(name, key)) {
 			return value
 		}
 	}
@@ -124,6 +136,7 @@ func (e Environment) Describe(ctx context.Context) string {
 }
 
 // SplitArguments handles shell quoting and escaping without shell expansion.
+// On Windows a backslash is a path separator, never an escape.
 func SplitArguments(value string) ([]string, error) {
 	var flags []string
 	var word strings.Builder
@@ -140,7 +153,7 @@ func SplitArguments(value string) ([]string, error) {
 				started = true
 			}
 			escaped = false
-		case ch == '\\' && quote != '\'':
+		case ch == '\\' && quote != '\'' && runtime.GOOS != "windows":
 			escaped = true
 		case quote != 0:
 			if ch == quote {

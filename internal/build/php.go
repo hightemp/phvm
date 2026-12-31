@@ -304,8 +304,8 @@ func (b *Builder) buildWindows(ctx context.Context, opts BuildOptions, final, ca
 	if err != nil {
 		return err
 	}
-	b.actualEnvironment = map[string]string{"MSVC": fmt.Sprintf("vs%d", plan.VS), "ARCH": "x64", "PHP_SDK": winbuild.SDKVersion}
-	work, err := os.MkdirTemp("", "phvm-")
+	b.actualEnvironment = map[string]string{"MSVC": plan.CRT(), "ARCH": "x64", "PHP_SDK": winbuild.SDKVersion}
+	work, err := winbuild.NewWorkDir()
 	if err != nil {
 		return err
 	}
@@ -320,7 +320,7 @@ func (b *Builder) buildWindows(ctx context.Context, opts BuildOptions, final, ca
 	if err := b.extract(ctx, opts.TarballPath, source); err != nil {
 		return fmt.Errorf("extract source: %w", err)
 	}
-	if err := plan.Compile(ctx, source, b.actualFlags, b.logWriter); err != nil {
+	if err := plan.Compile(ctx, source, final, b.actualFlags, b.logWriter); err != nil {
 		return err
 	}
 	if err := resources.RequireSpace(b.paths.Versions, "PHP installation", installNeed, b.freeSpace); err != nil {
@@ -358,11 +358,11 @@ func (b *Builder) extract(ctx context.Context, tarballPath, sourceDir string) er
 	// Determine extraction command based on file extension
 	var cmd *exec.Cmd
 	if strings.HasSuffix(tarballPath, ".tar.xz") {
-		cmd = process.CommandContext(ctx, "tar", "-xJf", tarballPath, "-C", parentDir)
+		cmd = process.CommandContext(ctx, process.Tar(), "-xJf", tarballPath, "-C", parentDir)
 	} else if strings.HasSuffix(tarballPath, ".tar.gz") {
-		cmd = process.CommandContext(ctx, "tar", "-xzf", tarballPath, "-C", parentDir)
+		cmd = process.CommandContext(ctx, process.Tar(), "-xzf", tarballPath, "-C", parentDir)
 	} else if strings.HasSuffix(tarballPath, ".tar.bz2") {
-		cmd = process.CommandContext(ctx, "tar", "-xjf", tarballPath, "-C", parentDir)
+		cmd = process.CommandContext(ctx, process.Tar(), "-xjf", tarballPath, "-C", parentDir)
 	} else {
 		return fmt.Errorf("unsupported archive format: %s", tarballPath)
 	}

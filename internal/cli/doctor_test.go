@@ -234,8 +234,8 @@ func TestDependencyPreparationFlags(t *testing.T) {
 	dir := fakeBuildTools(t)
 	marker := filepath.Join(t.TempDir(), "invoked")
 	t.Setenv("PHVM_TEST_PACKAGES", marker)
-	for _, tool := range []string{"sudo", "apt-get", "dnf", "yum", "pacman"} {
-		if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\necho \"$@\" > \"$PHVM_TEST_PACKAGES\"\nexit 9\n"), 0700); err != nil {
+	for _, tool := range []string{"sudo", "apt-get", "dnf", "yum", "pacman", "zypper", "apk"} {
+		if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\necho \"$@\" >> \"$PHVM_TEST_PACKAGES\"\nexit 9\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -256,7 +256,10 @@ func TestDependencyPreparationFlags(t *testing.T) {
 		t.Fatalf("failed package install: %v %s", err, out)
 	}
 	data, err := os.ReadFile(marker)
-	if err != nil || !strings.Contains(string(data), "curl") {
+	// The packages are requested first; package indexes are refreshed only
+	// after that attempt fails.
+	first, _, _ := strings.Cut(string(data), "\n")
+	if err != nil || !strings.Contains(first, "install") && !strings.Contains(first, "-S") && !strings.Contains(first, "add") || !strings.Contains(first, "curl") {
 		t.Fatalf("unexpected package arguments %q: %v", data, err)
 	}
 }

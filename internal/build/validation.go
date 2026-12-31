@@ -55,7 +55,7 @@ func validatePHPInstallation(ctx context.Context, candidate, final, version stri
 		return nil, err
 	}
 	defer root.Close()
-	for _, name := range append(core.RequiredPHPFiles(), filepath.Join("bin", core.PHPBinary())) {
+	for _, name := range append(core.RequiredPHPFiles(version), filepath.Join("bin", core.PHPBinary())) {
 		info, err := root.Lstat(filepath.FromSlash(name))
 		if err != nil {
 			return nil, err

@@ -188,14 +188,15 @@ function Install-Phvm {
     Write-Host ""
 
     $currentPath = [Environment]::GetEnvironmentVariable("PATH", "User")
-    if ($currentPath -notlike "*$PhvmBinDir*") {
+    if (@("$currentPath" -split ';') -notcontains $PhvmBinDir) {
+        $binLiteral = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($PhvmBinDir)
         Write-Host "To add phvm to your PATH, run:" -ForegroundColor Yellow
         Write-Host ""
         Write-Host "    `$env:PATH = `"$PhvmBinDir;`$env:PATH`"" -ForegroundColor White
         Write-Host ""
         Write-Host "To make it permanent, run:" -ForegroundColor Yellow
         Write-Host ""
-        Write-Host "    [Environment]::SetEnvironmentVariable('PATH', `"$PhvmBinDir;`$env:PATH`", 'User')" -ForegroundColor White
+        Write-Host "    [Environment]::SetEnvironmentVariable('PATH', '$binLiteral;' + [Environment]::GetEnvironmentVariable('PATH', 'User'), 'User')" -ForegroundColor White
         Write-Host ""
     }
 

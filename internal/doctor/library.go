@@ -26,7 +26,7 @@ var libraryProbes = map[string]libraryProbe{
 	"zlib":       {source: "#include <zlib.h>\nint main(void) { return zlibVersion() == 0; }\n", prefix: "ZLIB"},
 	"libxml-2.0": {source: "#include <libxml/parser.h>\nint main(void) { xmlInitParser(); return 0; }\n", prefix: "LIBXML"},
 	"oniguruma":  {source: "#include <oniguruma.h>\nint main(void) { return onig_initialize(0, 0); }\n", prefix: "ONIG"},
-	"readline":   {source: "#include <readline/readline.h>\nint main(void) { return readline(\"\") == 0; }\n", libs: "-lreadline"},
+	"readline":   {source: "#include <stdio.h>\n#include <readline/readline.h>\nint main(void) { return readline(\"\") == 0; }\n", libs: "-lreadline"},
 	"sqlite3":    {source: "#include <sqlite3.h>\nint main(void) { return sqlite3_libversion() == 0; }\n", prefix: "SQLITE"},
 	"bzip2":      {source: "#include <bzlib.h>\nint main(void) { return BZ2_bzlibVersion() == 0; }\n", libs: "-lbz2"},
 	"gmp":        {source: "#include <gmp.h>\nint main(void) { mpz_t n, root, rem; mpz_init(n); mpz_init(root); mpz_init(rem); mpz_rootrem(root, rem, n, 2); mpz_clear(n); mpz_clear(root); mpz_clear(rem); return 0; }\n", libs: "-lgmp"},

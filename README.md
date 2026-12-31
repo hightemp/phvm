@@ -15,7 +15,7 @@ A fast, cross-platform PHP version manager inspired by [nvm](https://github.com/
 - **Install PHP from source** with configurable build profiles (minimal, common, full)
 - **Switch PHP versions** via symlinks on Unix or directory junctions on Windows
 - **Manage php.ini** settings with profiles (development, production)
-- **Manage extensions** on Linux, macOS and Windows. Build PECL packages from source on Linux and macOS.
+- **Manage extensions** on Linux, macOS and Windows. Build PECL packages from source.
 - **Shell integration** for bash, zsh, fish, and PowerShell
 - **Cross-platform** support for Linux, macOS, and Windows
 
@@ -92,8 +92,9 @@ Before the first installation, pass `--php` to check the
 # Check dependencies before the first installation
 phvm doctor --php 8.3 --profile common
 
-# List available PHP versions
+# List every available PHP version, or only one branch
 phvm ls-remote
+phvm ls-remote 8.3
 
 # Install the latest release in the 8.3 branch
 phvm install 8.3 --profile common
@@ -120,14 +121,16 @@ phvm current
 
 | Command | Description |
 |---------|-------------|
-| `phvm install <version>` | Install PHP from source using the available system tools |
+| `phvm install <version>` | Install PHP from source. Accepts `X.Y.Z`, a branch, `latest` or `stable` |
 | `phvm install <version> --install-deps` | Install missing build dependencies, recheck, then build PHP |
 | `phvm uninstall <version>` | Remove an installed version |
 | `phvm use [version-or-alias]` | Switch to an explicit or project-selected installed version |
 | `phvm current` | Show active version |
 | `phvm which [binary]` | Print the absolute path to an executable in the current PHP installation (default `php`) |
 | `phvm ls` | List installed versions |
-| `phvm ls-remote` | List available versions |
+| `phvm ls-remote` | List every `X.Y.Z` release grouped by branch |
+| `phvm ls-remote <version>` | List releases of a major version or branch, one per line |
+| `phvm ls-remote --all` | List every release, one per line. `--limit N` keeps the newest N per branch |
 
 ### PHP installation and reinstallation
 
@@ -219,12 +222,15 @@ leaves the previous current version intact.
 On all three platforms, `phvm ext list` shows built-in and loadable modules.
 Use `ext enable` and `ext disable` for modules with their own loading ini file.
 On Windows this includes DLLs built with PHP, such as OpenSSL and intl.
-Building a separate PECL package with `ext install` currently requires the
-Unix `phpize`, `php-config`, `configure` and `make` toolchain.
+`ext install` builds PECL packages with `phpize`, `configure` and `make` on
+Unix, and with the PHP SDK, MSVC and `nmake` on Windows. A Windows build needs
+a package with `config.w32`. Libraries outside the PHP dependency set, such as
+ImageMagick, are not downloaded, and such packages fail with an error.
+The compiler output is saved to `logs/ext-<name>-<php version>.log`.
 
 | Command | Description |
 |---------|-------------|
-| `phvm ext install <name>` | Build and install a PECL extension on Linux or macOS |
+| `phvm ext install <name>` | Build and install a PECL extension |
 | `phvm ext uninstall <name>` | Remove exact configuration, metadata and verified owned library |
 | `phvm ext enable <name>` | Enable extension |
 | `phvm ext disable <name>` | Disable extension |
@@ -954,10 +960,19 @@ php -v
 php --ini
 ```
 
-The Windows build targets x64 non-thread-safe CLI releases. PHP 8.2–8.3
-select VS 2019, 8.4–8.5 select VS 2022 and 8.6 selects VS 2026. Start with
-PHP 8.4 on Windows 10. Other branches need their corresponding compiler
-and operating system support. The [PHP toolchain matrix](https://wiki.php.net/internals/windows/php-windows-builder)
+The Windows build targets x64 non-thread-safe CLI releases. PHP 7.0
+through 8.6 are supported, and `--install-deps` installs the matching compiler:
+
+| PHP | Compiler | Installed with |
+| --- | --- | --- |
+| 7.0, 7.1 | VC++ 2015 (vc14) | VS 2017 Build Tools |
+| 7.2–7.4 | VC++ 2017 (vc15) | VS 2017 Build Tools |
+| 8.0–8.3 | VS 2019 (vs16) | VS 2019 Build Tools |
+| 8.4, 8.5 | VS 2022 (vs17) | VS 2022 Build Tools |
+| 8.6 | VS 2026 (vs18) | VS 2026 Build Tools |
+
+Branches before 8.3 no longer receive security fixes from PHP, and their pinned
+libraries, such as OpenSSL 1.0.2 and 1.1.1, are equally old. The [PHP toolchain matrix](https://wiki.php.net/internals/windows/php-windows-builder)
 describes the compiler requirements.
 
 - `doctor` uses vswhere and a compile/link probe. `--fix` or `--install-deps`
@@ -971,21 +986,27 @@ describes the compiler requirements.
   before extraction. `doctor --fix` can populate this cache in advance.
   The normal PHP source checksum and GPG policy still apply to the
   `.tar.gz` source release. The Windows builder never fetches a prebuilt PHP runtime.
-- The SDK requires a short local `TEMP` path without spaces or shell
-  metacharacters. The installation root may contain spaces. Use
+- The installation root and `TEMP` may contain spaces and non-ASCII characters.
+  When `TEMP` is unsuitable for the PHP SDK, phvm builds in a private directory
+  under `ProgramData`. A non-ASCII installation root needs Windows 10 1903 or
+  newer. The number of jobs depends on free memory. Use
   `--jobs 2` to select two MSVC compilation workers. `minimal` builds the CLI,
   `common` adds modules including OpenSSL, curl, mbstring and SQLite, and
   `full` also requests GD, intl, ZIP and additional database drivers.
   Unix-specific features such as FPM and pcntl are unavailable. Use simple
   switches such as `--configure-flag=--enable-bcmath`. Custom toolchain paths
-  and shell expressions are rejected.
+  and shell expressions are rejected. phvm stops before compilation if PHP
+  does not know a switch or leaves a requested module disabled.
 - phvm adds the version's `etc` directory to the Windows ini search path in
   the extracted source tree. It builds with MSVC and nmake, stages `bin\php.exe`,
   the runtime DLLs, `ext`, `etc\php.ini`, `etc\conf.d` and `SDK\phpize.bat`,
   then verifies the CLI and module API before and after publication.
   `use` creates a local directory junction. Close running PHP processes before
-  removing or replacing a version. Native PECL builds and a Windows Composer
-  launcher remain separate work.
+  removing or replacing a version. `uninstall` leaves a busy version intact.
+- `ext install` uses `SDK\phpize.bat` of the selected version. `composer install`
+  creates `bin\composer.bat` for cmd and PowerShell.
+- To refresh the library pins, run `python3 scripts/update_windows_deps.py`,
+  review the diff and rebuild the affected branches.
 
 ### Ubuntu/Debian
 

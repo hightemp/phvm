@@ -69,6 +69,7 @@ func CommonProfile() *Profile {
 			"--with-openssl",
 			"--with-readline",
 			"--with-zlib",
+			"--without-pear", // Writes outside INSTALL_ROOT before PHP 7.4.
 		},
 	}
 }
@@ -111,6 +112,7 @@ func FullProfile() *Profile {
 			"--with-xsl",
 			"--with-zip",
 			"--with-zlib",
+			"--without-pear", // Writes outside INSTALL_ROOT before PHP 7.4.
 		},
 	}
 }

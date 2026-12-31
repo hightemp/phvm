@@ -139,6 +139,8 @@ func (p Plan) Probe(ctx context.Context) (string, error) {
 	cmd := process.CommandContext(ctx, systemTool("cmd.exe"), "/d", "/c", "probe.cmd")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), p.compilerEnvironment(vc, dir)...)
+	// Visual Studio scripts expand TEMP without quotes.
+	cmd.Env = append(cmd.Env, "TEMP="+dir, "TMP="+dir)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		if ctx.Err() != nil {
 			return vc, fmt.Errorf("MSVC link check: %w", ctx.Err())

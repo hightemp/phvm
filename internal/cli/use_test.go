@@ -148,6 +148,9 @@ func TestPHPFlagsUseInstalledResolver(t *testing.T) {
 				t.Fatal(err)
 			}
 			marker := filepath.Join(p.VersionBin("8.3.30"), "composer")
+			if runtime.GOOS == "windows" {
+				marker += ".bat"
+			}
 			if tt.extension {
 				marker = filepath.Join(p.VersionConfD("8.3.30"), "20-redis.ini")
 				if err := os.MkdirAll(filepath.Dir(marker), 0755); err != nil {

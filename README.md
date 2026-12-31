@@ -605,7 +605,7 @@ validates file structure; PHP startup validation runs when applying the profile.
 
 Create `~/.phvm/config/phvm.toml` (or `$PHVM_DIR/config/phvm.toml`). Omitted
 settings use the defaults shown below, except this example chooses four jobs
-and adds `--with-pear`:
+and adds `--enable-cgi`:
 
 ```toml
 [general]
@@ -625,7 +625,7 @@ gpg = true
 gpg_fallback_sha256 = true
 
 [build]
-default_flags = ["--with-pear"]
+default_flags = ["--enable-cgi"]
 ```
 
 The precedence is **explicit CLI flags → nonempty environment variables →

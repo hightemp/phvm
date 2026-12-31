@@ -2,6 +2,9 @@
 # about components and install paths come from the toolchain, never php-src.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# phvm can inherit PowerShell 7's module path even though this child runs
+# Windows PowerShell. Use its own built-in cmdlets for signature verification.
+$env:PSModulePath = "$PSHOMEModules"
 $major = [int]$env:PHVM_VS_MAJOR
 if ($major -notin 16,17,18) { throw 'Unsupported Visual Studio channel' }
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'

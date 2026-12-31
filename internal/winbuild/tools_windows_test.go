@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -25,6 +27,30 @@ func TestRefuseUnsignedBuildTools(t *testing.T) {
 	if runtime.GOARCH != "amd64" {
 		t.Skip("requires the Windows x64 builder")
 	}
+	t.Run("default", checkUnsignedInstaller)
+	t.Run("incompatible inherited PowerShell module", func(t *testing.T) {
+		// A module for another PowerShell edition can be discovered by
+		// Windows PowerShell, but its assembly cannot be loaded there.
+		dir := t.TempDir()
+		mod := filepath.Join(dir, "Microsoft.PowerShell.Security")
+		if err := os.Mkdir(mod, 0700); err != nil {
+			t.Fatal(err)
+		}
+		manifest := `@{
+    ModuleVersion = '7.0.0'
+    CmdletsToExport = 'Get-AuthenticodeSignature'
+    RequiredAssemblies = 'UnavailableInWindowsPowerShell.dll'
+}`
+		if err := os.WriteFile(filepath.Join(mod, "Microsoft.PowerShell.Security.psd1"), []byte(manifest), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PSModulePath", dir+";"+os.Getenv("PSModulePath"))
+		checkUnsignedInstaller(t)
+	})
+}
+
+func checkUnsignedInstaller(t *testing.T) {
+	t.Helper()
 	client := remote.NewClient(remote.ClientOptions{Transport: unsignedInstaller{}})
 	plan, err := NewPlan("8.4", "minimal", nil, nil)
 	if err != nil {

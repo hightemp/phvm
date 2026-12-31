@@ -409,7 +409,11 @@ func (m *DepsManager) configure(ctx context.Context, dep Dependency, sourceDir, 
 
 // makeDep runs make for a dependency.
 func (m *DepsManager) makeDep(ctx context.Context, dep Dependency, sourceDir, depsDir string) error {
-	cmd := process.CommandContext(ctx, "make", fmt.Sprintf("-j%d", m.jobs))
+	jobs := m.jobs
+	if dep.Name == "openssl" && strings.HasPrefix(dep.Version, "1.0.") {
+		jobs = 1 // Its makefiles link programs before parallel jobs finish libcrypto.
+	}
+	cmd := process.CommandContext(ctx, "make", fmt.Sprintf("-j%d", jobs))
 	cmd.Dir = sourceDir
 
 	cmd.Env = []string(dependencyEnvironment(dep.DependsOn, depsDir))

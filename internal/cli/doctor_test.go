@@ -217,3 +217,46 @@ func TestInstallChecksRequirementsBeforeDownload(t *testing.T) {
 		t.Error("installation changed after failed preflight")
 	}
 }
+
+func TestDependencyPreparationFlags(t *testing.T) {
+	withoutConfigEnv(t)
+	bin := buildTestCLI(t)
+	for _, tc := range []struct{ cmd, flag string }{{"doctor", "--fix"}, {"install", "--install-deps"}} {
+		out, err := exec.Command(bin, tc.cmd, "--help").CombinedOutput()
+		if err != nil || !strings.Contains(string(out), tc.flag) {
+			t.Fatalf("missing %s %s: %v %s", tc.cmd, tc.flag, err, out)
+		}
+	}
+	if runtime.GOOS != "linux" {
+		return
+	}
+	// Isolate all package manager commands and compiler probes from the host.
+	dir := fakeBuildTools(t)
+	marker := filepath.Join(t.TempDir(), "invoked")
+	t.Setenv("PHVM_TEST_PACKAGES", marker)
+	for _, tool := range []string{"sudo", "apt-get", "dnf", "yum", "pacman"} {
+		if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\necho \"$@\" > \"$PHVM_TEST_PACKAGES\"\nexit 9\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PHVM_TEST_MISSING_MODULE", "libcurl")
+	args := []string{"--phvm-dir", t.TempDir(), "doctor", "--php", "8.4", "--profile", "common"}
+	out, err := exec.Command(bin, args...).CombinedOutput()
+	if err == nil {
+		t.Fatalf("missing curl accepted: %s", out)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("plain doctor modified packages: %v", err)
+	}
+	if !strings.Contains(string(out), "To install missing packages") {
+		t.Skip("unsupported host package manager")
+	}
+	out, err = exec.Command(bin, append(args, "--fix")...).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "install build dependencies") {
+		t.Fatalf("failed package install: %v %s", err, out)
+	}
+	data, err := os.ReadFile(marker)
+	if err != nil || !strings.Contains(string(data), "curl") {
+		t.Fatalf("unexpected package arguments %q: %v", data, err)
+	}
+}

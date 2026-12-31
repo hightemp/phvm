@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // InstalledManager manages installed PHP versions.
@@ -93,7 +94,7 @@ func (m *InstalledManager) IsInstalled(version string) bool {
 			if _, err := hex.DecodeString(metadata.InstallationID); err != nil {
 				return false
 			}
-			for _, name := range []string{"bin/phpize", "bin/php-config", "etc/php.ini", "include/php/Zend/zend_modules.h"} {
+			for _, name := range RequiredPHPFiles() {
 				info, err := root.Lstat(filepath.FromSlash(name))
 				if err != nil || !info.Mode().IsRegular() {
 					return false
@@ -182,4 +183,12 @@ type VersionInfo struct {
 	EtcPath   string
 	ConfDPath string
 	Metadata  *Metadata
+}
+
+// RequiredPHPFiles lists files a ready installation must provide on this OS.
+func RequiredPHPFiles() []string {
+	if runtime.GOOS == "windows" {
+		return []string{"bin/php8.dll", "SDK/phpize.bat", "SDK/lib/php8.lib", "SDK/include/main/php.h", "SDK/include/Zend/zend_modules.h", "etc/php.ini"}
+	}
+	return []string{"bin/phpize", "bin/php-config", "etc/php.ini", "include/php/Zend/zend_modules.h"}
 }

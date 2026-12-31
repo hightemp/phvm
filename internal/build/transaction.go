@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -43,6 +44,9 @@ func newPHPTransaction(paths *core.Paths, version, final string) (*phpTransactio
 		return nil, err
 	}
 	relPrefix := strings.TrimLeft(strings.TrimPrefix(final, filepath.VolumeName(final)), string(filepath.Separator))
+	if runtime.GOOS == "windows" {
+		relPrefix = version
+	}
 	tx := &phpTransaction{root: root, name: name, candidateRel: filepath.Join(name, "root", relPrefix), installRoot: filepath.Join(versionsDir, name, "root"), journal: core.InstallTransaction{Version: version, ID: id, Phase: "building"}}
 	tx.candidate = filepath.Join(versionsDir, tx.candidateRel)
 	if _, err := root.Lstat(version); err == nil {
@@ -168,6 +172,12 @@ func copyPreviousFiles(previous, candidate *os.Root, path string) error {
 		}
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("previous installation contains a nonregular file: %s", name)
+		}
+		// Respect disabled module configs on a forced Windows rebuild.
+		if runtime.GOOS == "windows" && filepath.Dir(name) == filepath.Join("etc", "conf.d") && strings.HasSuffix(name, ".ini.disabled") {
+			if err := candidate.Remove(strings.TrimSuffix(name, ".disabled")); err != nil && !os.IsNotExist(err) {
+				return err
+			}
 		}
 		_, err = candidate.Lstat(name)
 		if err == nil && !strings.HasPrefix(name, "etc"+string(filepath.Separator)) {

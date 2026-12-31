@@ -106,9 +106,9 @@ Recovery uses saved interrupted journals rather than a power-loss test. A
 runtime-fixture or upstream success does not prove every failure state against
 real upstream software. Tests that require unavailable tools or permission
 conditions may skip in the general Go suite; required profiles reject such
-skips. Shell reinitialization, Windows PHP source backend and failure cleanup
-of generic atomic file operations need their own implementation and regression
-work; this matrix does not certify them.
+skips. The Linux profiles do not certify native Windows builds. Windows
+junctions, dependency selection, SDK extraction and publication layout have
+separate Go regressions. Use the native test below to exercise MSVC.
 
 ## Isolated PHP source build
 
@@ -126,3 +126,19 @@ The test requires an exact nonempty SHA256 match. It does not acquire or verify
 a GPG signature for the supplied archive; checksum/source authenticity must be
 established before invoking this profile. Computing the digest of the same
 untrusted file alone does not authenticate its origin.
+
+On Windows x64, prepare MSVC, ATL and the Windows SDK with
+`phvm doctor --php 8.4 --profile minimal --fix`. Run the following in a
+PowerShell session with Go installed. The test uses a fresh root and downloads
+the pinned PHP SDK. Supply a trusted digest of the indicated source release.
+
+```powershell
+$env:PHVM_NATIVE_PHP_ARCHIVE = 'C:\sources\php-8.4.29.tar.gz'
+$env:PHVM_NATIVE_PHP_VERSION = '8.4.29'
+$env:PHVM_NATIVE_PHP_SHA256 = 'YOUR_TRUSTED_SHA256'
+go test -count=1 -timeout 35m -v -run '^TestNativePHPTransactionalBuild$' ./internal/build
+```
+
+In addition to the common checks this test switches `current` to the built
+runtime, starts PHP through the junction and verifies that it reads the
+managed `php.ini` and an additional file in `etc\conf.d`.

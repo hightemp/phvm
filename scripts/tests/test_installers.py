@@ -20,7 +20,7 @@ class InstallerIntegrityTests(unittest.TestCase):
     def check_installer(self, powershell, case, downloader="curl"):
         with tempfile.TemporaryDirectory(prefix="phvm-installer-test-") as directory:
             root = Path(directory)
-            phvm = root / "phvm"
+            phvm = root / ("phvm's directory" if powershell else "phvm")
             binary = phvm / "bin" / ("phvm.exe" if powershell else "phvm")
             binary.parent.mkdir(parents=True)
             binary.write_bytes(b"previous binary")
@@ -64,7 +64,20 @@ class InstallerIntegrityTests(unittest.TestCase):
                 runner = root / "test.ps1"
                 runner.write_text("""
 function Invoke-WebRequest {
+    [CmdletBinding()]
     param($Uri, $OutFile, [switch]$UseBasicParsing, $MaximumRedirection, [switch]$PassThru)
+    if ($MaximumRedirection -ne 0) { throw 'automatic redirects enabled' }
+    $case = $env:PHVM_FIXTURE_CASE
+    if ($case -in @('https redirect', 'http redirect', 'redirect loop')) {
+        Add-Content -LiteralPath $env:PHVM_FIXTURE_REQUESTS -Value $Uri
+        if ($Uri.Host -eq 'github.com' -or $case -eq 'redirect loop') {
+            # Windows PowerShell 5.1 reports an error and returns the redirect.
+            Write-Error -ErrorId MaximumRedirectExceeded -Message 'Maximum redirects exceeded'
+            $scheme = if ($case -eq 'http redirect') { 'http' } else { 'https' }
+            $target = $scheme + '://cdn.fixture.test' + $Uri.AbsolutePath
+            return [pscustomobject]@{StatusCode=302;Headers=@{Location=$target}}
+        }
+    }
     $file = if ($Uri.ToString().EndsWith('checksums.txt')) { $env:PHVM_FIXTURE_CHECKSUMS } else { $env:PHVM_FIXTURE_ARCHIVE }
     if ($Uri.ToString().EndsWith('checksums.txt') -and $env:PHVM_FIXTURE_CASE -eq 'failed checksum download') { throw 'download failed' }
     Copy-Item -LiteralPath $file -Destination $OutFile
@@ -127,10 +140,14 @@ else: shutil.copyfile(os.environ['PHVM_FIXTURE_CHECKSUMS' if checks else 'PHVM_F
             if case in ("valid", "latest", "https redirect", "relative redirect"):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(binary.read_bytes(), b"new binary")
+                if powershell:
+                    exe = str(binary).replace("'", "''")
+                    directory = str(phvm).replace("'", "''")
+                    self.assertIn(f"Invoke-Expression (& '{exe}' --phvm-dir '{directory}' init powershell | Out-String)", result.stdout)
             else:
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(binary.read_bytes(), b"previous binary", "untrusted archive changed active binary")
-            if downloader == "wget":
+            if downloader == "wget" or (powershell and "redirect" in case):
                 requests = trace.read_text().splitlines() if trace.exists() else []
                 self.assertTrue(requests, "wget fallback was not used")
                 self.assertTrue(all(url.startswith('https://') for url in requests), requests)
@@ -144,7 +161,7 @@ else: shutil.copyfile(os.environ['PHVM_FIXTURE_CHECKSUMS' if checks else 'PHVM_F
 
     def test_powershell_installer_checks_before_publication(self):
         if not shutil.which("pwsh"): self.skipTest("PowerShell is unavailable; native CI runs this fixture")
-        for case in ["valid", "bad hash", "invalid hash", "missing entry", "invalid filename", "duplicate checksum", "failed checksum download", "truncated", "duplicate binary"]:
+        for case in ["valid", "bad hash", "invalid hash", "missing entry", "invalid filename", "duplicate checksum", "failed checksum download", "truncated", "duplicate binary", "https redirect", "http redirect", "redirect loop"]:
             with self.subTest(case=case): self.check_installer(True, case)
 
     def test_wget_fallback_without_curl(self):

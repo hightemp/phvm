@@ -3,11 +3,11 @@
 package fsutil
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -74,8 +74,7 @@ func (l *FileLockWindows) Lock(timeout time.Duration) error {
 		}
 
 		if time.Now().After(deadline) {
-			windows.CloseHandle(handle)
-			return fmt.Errorf("timeout waiting for lock: %s", l.path)
+			return errors.Join(fmt.Errorf("timeout waiting for lock: %s: %w", l.path, err), windows.CloseHandle(handle))
 		}
 
 		time.Sleep(100 * time.Millisecond)
@@ -117,8 +116,7 @@ func (l *FileLockWindows) TryLock() (bool, error) {
 		overlapped,
 	)
 	if err != nil {
-		windows.CloseHandle(handle)
-		return false, nil
+		return false, windows.CloseHandle(handle)
 	}
 
 	l.handle = handle
@@ -132,10 +130,8 @@ func (l *FileLockWindows) Unlock() error {
 	}
 
 	overlapped := &windows.Overlapped{}
-	windows.UnlockFileEx(l.handle, 0, 1, 0, overlapped)
-	windows.CloseHandle(l.handle)
+	err := windows.UnlockFileEx(l.handle, 0, 1, 0, overlapped)
+	closeErr := windows.CloseHandle(l.handle)
 	l.handle = 0
-	return nil
+	return errors.Join(err, closeErr)
 }
-
-var _ = unsafe.Sizeof(0) // Suppress unused import warning

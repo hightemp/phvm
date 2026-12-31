@@ -18,7 +18,7 @@ func NewCurrentManager(paths *Paths) *CurrentManager {
 	return &CurrentManager{paths: paths}
 }
 
-// Set atomically switches to a registered, confined installation.
+// Set switches to a registered, confined installation.
 func (m *CurrentManager) Set(version string) error {
 	version, err := m.paths.CheckVersionPath(version)
 	if err != nil {
@@ -37,11 +37,7 @@ func (m *CurrentManager) Set(version string) error {
 		return err
 	}
 	tmp := "current.new." + fsutil.RandomSuffix()
-	defer func() { _ = root.Remove(tmp) }()
-	if err := root.Symlink(target, tmp); err != nil {
-		return err
-	}
-	return root.Rename(tmp, "current")
+	return setCurrentLink(root, target, tmp)
 }
 
 // Get returns the registered current version after verifying its target.
@@ -70,7 +66,7 @@ func (m *CurrentManager) Get() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if filepath.Clean(target) != expected {
+	if rel, err := filepath.Rel(expected, target); err != nil || rel != "." {
 		return "", fmt.Errorf("current target is outside the registered version directory")
 	}
 	if !NewInstalledManager(m.paths).IsInstalled(version) {
@@ -122,15 +118,12 @@ func (m *CurrentManager) Clear() error {
 		return err
 	}
 	defer root.Close()
-	info, err := root.Lstat("current")
+	_, err = root.Readlink("current")
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
 		return err
-	}
-	if info.Mode()&os.ModeSymlink == 0 {
-		return fmt.Errorf("current is not a symbolic link")
 	}
 	return root.Remove("current")
 }

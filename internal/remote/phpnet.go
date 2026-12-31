@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
 
 	"github.com/hightemp/phvm/internal/core"
@@ -255,29 +256,17 @@ func (api *PHPNetAPI) GetTarballInfo(ctx context.Context, version string) (*Tarb
 		return nil, err
 	}
 
-	// Find the .tar.xz source
-	for _, src := range release.Source {
-		if strings.HasSuffix(src.Filename, ".tar.xz") {
-			return &TarballInfo{
-				Version:  release.Version,
-				Filename: src.Filename,
-				URL:      fmt.Sprintf("%s/distributions/%s", api.client.Mirror(), src.Filename),
-				SHA256:   src.SHA256,
-				ASCURL:   fmt.Sprintf("%s/distributions/%s.asc", api.client.Mirror(), src.Filename),
-			}, nil
-		}
+	// Windows 10 bsdtar shells out to a missing xz.exe for .tar.xz.
+	formats := []string{".tar.xz", ".tar.gz"}
+	if runtime.GOOS == "windows" {
+		formats = []string{".tar.gz"}
 	}
-
-	// Fallback to .tar.gz
-	for _, src := range release.Source {
-		if strings.HasSuffix(src.Filename, ".tar.gz") {
-			return &TarballInfo{
-				Version:  release.Version,
-				Filename: src.Filename,
-				URL:      fmt.Sprintf("%s/distributions/%s", api.client.Mirror(), src.Filename),
-				SHA256:   src.SHA256,
-				ASCURL:   fmt.Sprintf("%s/distributions/%s.asc", api.client.Mirror(), src.Filename),
-			}, nil
+	for _, suffix := range formats {
+		for _, src := range release.Source {
+			if strings.HasSuffix(src.Filename, suffix) {
+				url := fmt.Sprintf("%s/distributions/%s", api.client.Mirror(), src.Filename)
+				return &TarballInfo{Version: release.Version, Filename: src.Filename, URL: url, SHA256: src.SHA256, ASCURL: url + ".asc"}, nil
+			}
 		}
 	}
 

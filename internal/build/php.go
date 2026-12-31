@@ -23,6 +23,7 @@ import (
 	"github.com/hightemp/phvm/internal/remote"
 	"github.com/hightemp/phvm/internal/resources"
 	"github.com/hightemp/phvm/internal/toolchain"
+	"github.com/hightemp/phvm/internal/winbuild"
 )
 
 // Builder builds PHP from source.
@@ -135,10 +136,6 @@ func (b *Builder) build(ctx context.Context, opts BuildOptions) error {
 	}
 	b.SetCustomFlags(opts.CustomFlags)
 	b.SetConfigFlags(opts.ConfigFlags)
-	flags, err := b.ResolvedConfigureFlags(version)
-	if err != nil {
-		return err
-	}
 	if opts.Jobs > 0 {
 		b.SetJobs(opts.Jobs)
 		b.depsManager = deps.NewDepsManager(b.paths, b.client, opts.Jobs)
@@ -171,29 +168,7 @@ func (b *Builder) build(ctx context.Context, opts BuildOptions) error {
 		return err
 	}
 
-	// Build dependencies if needed
-	if deps.NeedsDeps(version) {
-		selected, err := b.depsManager.Selected(version, flags)
-		if err != nil {
-			return fmt.Errorf("select private dependencies: %w", err)
-		}
-		if len(selected) > 0 {
-			needed := uint64(len(selected)) * (256 << 20)
-			if err := resources.RequireSpace(b.paths.Root, "private dependency extraction and build", needed, b.freeSpace); err != nil {
-				return err
-			}
-		}
-		log.Info("Building required dependencies for PHP %s...", version)
-		if err := b.depsManager.EnsureSelected(ctx, version, flags); err != nil {
-			return fmt.Errorf("build dependencies: %w", err)
-		}
-	}
-
-	// Setup directories
-	sourceDir := b.paths.SourcePath(version)
-	buildDir := b.paths.BuildPath(version)
-	installDir := b.paths.VersionDir(version)
-	installDir, err = filepath.Abs(installDir)
+	installDir, err := filepath.Abs(b.paths.VersionDir(version))
 	if err != nil {
 		return err
 	}
@@ -203,37 +178,12 @@ func (b *Builder) build(ctx context.Context, opts BuildOptions) error {
 	}
 	defer tx.close()
 
-	// Extract source
-	if err := b.extract(ctx, opts.TarballPath, sourceDir); err != nil {
-		return fmt.Errorf("extract source: %w", err)
-	}
-
-	// Create build directory
-	if err := fsutil.EnsureDir(buildDir); err != nil {
-		return fmt.Errorf("create build directory: %w", err)
-	}
-
-	// Configure
-	if err := b.configure(ctx, version, sourceDir, buildDir, installDir); err != nil {
-		return fmt.Errorf("configure: %w", err)
-	}
-	if deps.NeedsDeps(version) {
-		if err := stripSystemInclude(b.paths, buildDir); err != nil {
-			return fmt.Errorf("patch makefile includes: %w", err)
+	if runtime.GOOS == "windows" {
+		if err := b.buildWindows(ctx, opts, installDir, tx.candidate, installNeed); err != nil {
+			return err
 		}
-	}
-
-	// Build
-	if err := b.make(ctx, version, buildDir); err != nil {
-		return fmt.Errorf("make: %w", err)
-	}
-
-	// Install
-	if err := resources.RequireSpace(b.paths.Versions, "PHP installation", installNeed, b.freeSpace); err != nil {
+	} else if err := b.buildUnix(ctx, opts, installDir, tx.installRoot, installNeed); err != nil {
 		return err
-	}
-	if err := b.install(ctx, version, buildDir, tx.installRoot); err != nil {
-		return fmt.Errorf("make install: %w", err)
 	}
 
 	// Post-install setup
@@ -264,19 +214,127 @@ func (b *Builder) build(ctx context.Context, opts BuildOptions) error {
 		return err
 	}
 
-	// Cleanup build directory
-	if err := os.RemoveAll(buildDir); err != nil {
-		log.Warn("Failed to cleanup build directory: %v", err)
-	}
+	if runtime.GOOS != "windows" {
+		// Cleanup build directory
+		if err := os.RemoveAll(b.paths.BuildPath(version)); err != nil {
+			log.Warn("Failed to cleanup build directory: %v", err)
+		}
 
-	// Cleanup source directory
-	if err := os.RemoveAll(sourceDir); err != nil {
-		log.Warn("Failed to cleanup source directory: %v", err)
+		// Cleanup source directory
+		if err := os.RemoveAll(b.paths.SourcePath(version)); err != nil {
+			log.Warn("Failed to cleanup source directory: %v", err)
+		}
 	}
-
 	duration := time.Since(startTime)
 	log.Success("PHP %s built successfully in %v", version, duration.Round(time.Second))
 
+	return nil
+}
+
+func (b *Builder) buildUnix(ctx context.Context, opts BuildOptions, installDir, installRoot string, installNeed uint64) error {
+	version := opts.Version
+	sourceDir, buildDir := b.paths.SourcePath(version), b.paths.BuildPath(version)
+	flags, err := b.ResolvedConfigureFlags(version)
+	if err != nil {
+		return err
+	}
+	// Build dependencies if needed
+	if deps.NeedsDeps(version) {
+		selected, err := b.depsManager.Selected(version, flags)
+		if err != nil {
+			return fmt.Errorf("select private dependencies: %w", err)
+		}
+		if len(selected) > 0 {
+			needed := uint64(len(selected)) * (256 << 20)
+			if err := resources.RequireSpace(b.paths.Root, "private dependency extraction and build", needed, b.freeSpace); err != nil {
+				return err
+			}
+		}
+		log.Info("Building required dependencies for PHP %s...", version)
+		if err := b.depsManager.EnsureSelected(ctx, version, flags); err != nil {
+			return fmt.Errorf("build dependencies: %w", err)
+		}
+	}
+
+	// Extract source
+	if err := b.extract(ctx, opts.TarballPath, sourceDir); err != nil {
+		return fmt.Errorf("extract source: %w", err)
+	}
+
+	// Create build directory
+	if err := fsutil.EnsureDir(buildDir); err != nil {
+		return fmt.Errorf("create build directory: %w", err)
+	}
+
+	// Configure
+	if err := b.configure(ctx, version, sourceDir, buildDir, installDir); err != nil {
+		return fmt.Errorf("configure: %w", err)
+	}
+	if deps.NeedsDeps(version) {
+		if err := stripSystemInclude(b.paths, buildDir); err != nil {
+			return fmt.Errorf("patch makefile includes: %w", err)
+		}
+	}
+
+	// Build
+	if err := b.make(ctx, version, buildDir); err != nil {
+		return fmt.Errorf("make: %w", err)
+	}
+
+	// Install
+	if err := resources.RequireSpace(b.paths.Versions, "PHP installation", installNeed, b.freeSpace); err != nil {
+		return err
+	}
+	if err := b.install(ctx, version, buildDir, installRoot); err != nil {
+		return fmt.Errorf("make install: %w", err)
+	}
+
+	return nil
+}
+
+func (b *Builder) buildWindows(ctx context.Context, opts BuildOptions, final, candidate string, installNeed uint64) error {
+	if b.profileErr != nil {
+		return b.profileErr
+	}
+	plan, err := winbuild.NewPlan(opts.Version, b.profile.Name, b.configFlags, b.customFlags)
+	if err != nil {
+		return err
+	}
+	b.actualFlags, err = plan.BuildFlags(final, b.jobs)
+	if err != nil {
+		return err
+	}
+	b.actualEnvironment = map[string]string{"MSVC": fmt.Sprintf("vs%d", plan.VS), "ARCH": "x64", "PHP_SDK": winbuild.SDKVersion}
+	work, err := os.MkdirTemp("", "phvm-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(work)
+	if err := resources.RequireSpace(work, "Windows source and SDK extraction", 3<<30, b.freeSpace); err != nil {
+		return err
+	}
+	if err := plan.Fetch(ctx, b.paths, b.client, work); err != nil {
+		return fmt.Errorf("build dependencies: %w", err)
+	}
+	source := filepath.Join(work, "php-"+opts.Version)
+	if err := b.extract(ctx, opts.TarballPath, source); err != nil {
+		return fmt.Errorf("extract source: %w", err)
+	}
+	if err := plan.Compile(ctx, source, b.actualFlags, b.logWriter); err != nil {
+		return err
+	}
+	if err := resources.RequireSpace(b.paths.Versions, "PHP installation", installNeed, b.freeSpace); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(candidate, "etc"), 0700); err != nil {
+		return err
+	}
+	if err := fsutil.AtomicCopyFile(filepath.Join(source, "php.ini-production"), filepath.Join(candidate, "etc", "php.ini"), 0644); err != nil {
+		return err
+	}
+	if err := winbuild.Stage(source, candidate); err != nil {
+		return fmt.Errorf("stage Windows binaries: %w", err)
+	}
 	return nil
 }
 
@@ -329,13 +387,13 @@ func (b *Builder) extract(ctx context.Context, tarballPath, sourceDir string) er
 	return nil
 }
 
-// ConfigureFlags returns the same merged options used by configure and doctor.
+// ConfigureFlags returns the merged options used by Unix configure and doctor.
 func (b *Builder) ConfigureFlags(version string) []string {
 	flags, _ := b.ResolvedConfigureFlags(version)
 	return flags
 }
 
-// ResolvedConfigureFlags applies profile, config and explicit options with private defaults.
+// ResolvedConfigureFlags plans Unix configure options and private library paths.
 func (b *Builder) ResolvedConfigureFlags(version string) ([]string, error) {
 	if b.profileErr != nil {
 		return nil, b.profileErr

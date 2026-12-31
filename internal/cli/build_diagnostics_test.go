@@ -131,3 +131,11 @@ func TestInstallConfigureFailureUsesCompilerCauseFromConfigLog(t *testing.T) {
 		t.Errorf("full configure/config.log output missing: %v %q", err, data)
 	}
 }
+
+func TestWindowsConfigureDiagnostic(t *testing.T) {
+	d := newBuildDiagnostics(nil)
+	_, err := d.Write([]byte("[vcvarsall.bat] Environment initialized for: 'x64'\r\nThe following argument is invalid, and therefore ignored:\r\n --enable-bogus\r\nType 'nmake' to build PHP\r\n"))
+	if err != nil || !strings.Contains(d.cause(), "--enable-bogus") {
+		t.Fatalf("diagnostic %q, err=%v", d.cause(), err)
+	}
+}

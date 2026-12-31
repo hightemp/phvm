@@ -56,13 +56,16 @@ function Save-PhvmDownload([string]$Uri, [string]$Destination) {
     for ($redirect = 0; $redirect -lt 10; $redirect++) {
         if ($current.Scheme -ne 'https' -or $current.UserInfo) { throw 'Only HTTPS downloads are allowed' }
         try {
-            $response = Invoke-WebRequest -Uri $current -OutFile $Destination -UseBasicParsing -MaximumRedirection 0 -PassThru
+            # Windows PowerShell 5.1 emits MaximumRedirectExceeded alongside
+            # the 3xx response. Keep that response for the HTTPS check below.
+            $requestErrors = @()
+            $response = Invoke-WebRequest -Uri $current -OutFile $Destination -UseBasicParsing -MaximumRedirection 0 -PassThru -ErrorAction SilentlyContinue -ErrorVariable requestErrors
         } catch {
             $response = $_.Exception.Response
             if (-not $response) { throw 'Release download failed' }
         }
         $status = [int]$response.StatusCode
-        if ($status -eq 200) { return }
+        if ($status -eq 200 -and !$requestErrors) { return }
         if ($status -notin @(301, 302, 303, 307, 308) -or -not $response.Headers.Location) { throw 'Release download failed' }
         $current = [Uri]::new($current, $response.Headers.Location.ToString())
     }
@@ -198,13 +201,15 @@ function Install-Phvm {
 
     Write-Host "To enable shell integration, add to your PowerShell profile:" -ForegroundColor Yellow
     Write-Host ""
-    Write-Host "    Invoke-Expression (& $phvmExe init powershell)" -ForegroundColor White
+    $exeLiteral = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($phvmExe)
+    $dirLiteral = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($PhvmDir)
+    Write-Host "    Invoke-Expression (& '$exeLiteral' --phvm-dir '$dirLiteral' init powershell | Out-String)" -ForegroundColor White
     Write-Host ""
     Write-Host "Get started:" -ForegroundColor Cyan
     Write-Host ""
-    Write-Host "    phvm doctor          # Check build dependencies" -ForegroundColor White
+    Write-Host "    phvm doctor --php 8.4 --profile minimal" -ForegroundColor White
     Write-Host "    phvm ls-remote       # List available versions" -ForegroundColor White
-    Write-Host "    phvm install 8.3     # Install PHP 8.3" -ForegroundColor White
+    Write-Host "    phvm install 8.4 --profile minimal --install-deps" -ForegroundColor White
     Write-Host ""
 }
 

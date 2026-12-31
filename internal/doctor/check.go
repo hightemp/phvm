@@ -4,7 +4,7 @@ package doctor
 import (
 	"context"
 	"fmt"
-	"os/exec"
+	"os"
 	"runtime"
 	"sort"
 	"strconv"
@@ -33,6 +33,7 @@ type CheckResult struct {
 //
 //nolint:revive // DoctorResult is more descriptive than just Result
 type DoctorResult struct {
+	missingVS   bool
 	Checks      []CheckResult
 	AllOK       bool
 	Warnings    int
@@ -122,7 +123,7 @@ func getInstallHint(name string) string {
 	case "darwin":
 		return getDarwinInstallHint(name)
 	case "windows":
-		return getWindowsInstallHint(name)
+		return "Run phvm doctor --php X.Y --fix to install Windows build tools."
 	default:
 		return fmt.Sprintf("Install %s using your package manager", name)
 	}
@@ -147,8 +148,7 @@ func getLinuxInstallHint(name string) string {
 
 // detectLinuxDistro tries to detect the Linux distribution.
 func detectLinuxDistro() string {
-	cmd := exec.Command("cat", "/etc/os-release")
-	output, err := cmd.Output()
+	output, err := os.ReadFile("/etc/os-release")
 	if err != nil {
 		return ""
 	}
@@ -178,6 +178,7 @@ func getFedoraHint(name string) string {
 	packages := map[string]string{
 		"make":       "make",
 		"cc":         "gcc",
+		"c++":        "gcc-c++",
 		"autoconf":   "autoconf",
 		"bison":      "bison",
 		"re2c":       "re2c",
@@ -199,6 +200,7 @@ func getArchHint(name string) string {
 	packages := map[string]string{
 		"make":       "base-devel",
 		"cc":         "base-devel",
+		"c++":        "base-devel",
 		"autoconf":   "autoconf",
 		"bison":      "bison",
 		"re2c":       "re2c",
@@ -237,18 +239,12 @@ func getDarwinInstallHint(name string) string {
 	return fmt.Sprintf("brew install %s", name)
 }
 
-func getWindowsInstallHint(_ string) string { //nolint:unparam // name kept for API consistency with other hint functions
-	return `PHP compilation on Windows requires Visual Studio and Windows SDK.
-Recommended: Use WSL2 (Windows Subsystem for Linux) for building PHP.
-Run: wsl --install
-Then follow Linux instructions inside WSL.`
-}
-
 // getPackageName returns the package name for a dependency on the given distro.
 func getPackageName(name, distro string) string {
 	debianPackages := map[string]string{
 		"make":       "build-essential",
 		"cc":         "build-essential",
+		"c++":        "build-essential",
 		"autoconf":   "autoconf",
 		"bison":      "bison",
 		"re2c":       "re2c",
@@ -271,6 +267,7 @@ func getPackageName(name, distro string) string {
 	fedoraPackages := map[string]string{
 		"make":       "make",
 		"cc":         "gcc",
+		"c++":        "gcc-c++",
 		"autoconf":   "autoconf",
 		"bison":      "bison",
 		"re2c":       "re2c",
@@ -293,6 +290,7 @@ func getPackageName(name, distro string) string {
 	archPackages := map[string]string{
 		"make":       "base-devel",
 		"cc":         "base-devel",
+		"c++":        "base-devel",
 		"autoconf":   "autoconf",
 		"bison":      "bison",
 		"re2c":       "re2c",
@@ -333,21 +331,24 @@ func getPackageName(name, distro string) string {
 	if pkg, ok := packages[cleanName]; ok {
 		return pkg
 	}
-	return cleanName
+	return ""
 }
 
 // GetInstallCommand returns a single command to install all missing packages.
 func GetInstallCommand(result *DoctorResult) string {
-	if runtime.GOOS != "linux" {
-		if runtime.GOOS == "darwin" {
-			return getMacOSInstallCommand(result)
+	return strings.Join(packageArgs(result, runtime.GOOS, detectLinuxDistro()), " ")
+}
+
+func packageArgs(result *DoctorResult, platform, distro string) []string {
+	if platform != "linux" {
+		if platform == "darwin" {
+			return macOSArgs(result)
 		}
-		return ""
+		return nil
 	}
 
-	distro := detectLinuxDistro()
 	if distro == "" {
-		return ""
+		return nil
 	}
 
 	// Collect unique packages
@@ -362,7 +363,7 @@ func GetInstallCommand(result *DoctorResult) string {
 	}
 
 	if len(packageSet) == 0 {
-		return ""
+		return nil
 	}
 
 	// Convert to sorted slice for consistent output
@@ -373,35 +374,33 @@ func GetInstallCommand(result *DoctorResult) string {
 	sort.Strings(packages)
 
 	// Build command based on distro
-	var cmd string
+	var cmd []string
 	switch distro {
 	case "debian", "ubuntu":
-		cmd = "sudo apt-get install -y"
+		cmd = []string{"sudo", "apt-get", "install", "-y"}
 	case "fedora":
-		cmd = "sudo dnf install -y"
+		cmd = []string{"sudo", "dnf", "install", "-y"}
 	case "rhel", "centos":
-		cmd = "sudo yum install -y"
+		cmd = []string{"sudo", "yum", "install", "-y"}
 	case "arch":
-		cmd = "sudo pacman -S --noconfirm"
+		cmd = []string{"sudo", "pacman", "-S", "--noconfirm"}
 	default:
-		return ""
+		return nil
 	}
 
-	for _, pkg := range packages {
-		cmd += " " + pkg
-	}
-
-	return cmd
+	return append(cmd, packages...)
 }
 
-// getMacOSInstallCommand returns brew install command for macOS.
-func getMacOSInstallCommand(result *DoctorResult) string {
+// macOSArgs returns brew install command for macOS.
+func macOSArgs(result *DoctorResult) []string {
 	brewPackages := map[string]string{
 		"autoconf":   "autoconf",
 		"bison":      "bison",
 		"re2c":       "re2c",
 		"pkg-config": "pkg-config",
 		"openssl":    "openssl",
+		"sqlite3":    "sqlite",
+		"gpg":        "gnupg",
 		"libcurl":    "", // Built-in
 		"zlib":       "", // Built-in
 		"libxml-2.0": "", // Built-in
@@ -424,15 +423,11 @@ func getMacOSInstallCommand(result *DoctorResult) string {
 	}
 
 	if len(packages) == 0 {
-		return ""
+		return nil
 	}
 
-	cmd := "brew install"
-	for _, pkg := range packages {
-		cmd += " " + pkg
-	}
-
-	return cmd
+	cmd := []string{"brew", "install"}
+	return append(cmd, packages...)
 }
 
 // FormatResults formats check results for display.
@@ -504,7 +499,7 @@ func FormatResultsWithPalette(result *DoctorResult, palette ui.Palette) string {
 
 	sb.WriteString("\n")
 	for _, check := range result.Checks {
-		if check.Problem != "" && check.ProblemKind != "version" {
+		if check.Problem != "" && check.ProblemKind != "version" && check.ProblemKind != "windows" {
 			sb.WriteString(paint(ui.Warning, "Check toolchain selection: PATH, CC, PKG_CONFIG, selected .pc files, CPPFLAGS/CFLAGS/LDFLAGS/LIBS. A Homebrew/system toolchain mix or stale /usr/local metadata can cause this; reinstalling packages alone may not fix it.") + "\n\n")
 			break
 		}

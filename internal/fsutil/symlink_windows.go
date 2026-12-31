@@ -18,15 +18,13 @@ func AtomicSymlinkWindows(target, link string) error {
 		return fmt.Errorf("create parent directory: %w", err)
 	}
 
-	// Remove existing junction/symlink
-	if Exists(link) {
-		// For junctions, we need to use rmdir, not os.Remove
-		if IsDir(link) {
-			cmd := exec.Command("cmd", "/c", "rmdir", link)
-			cmd.Run()
-		} else {
-			os.Remove(link)
+	// Refuse to replace an ordinary file or directory.
+	if _, err := os.Readlink(link); err == nil {
+		if err := os.Remove(link); err != nil {
+			return fmt.Errorf("remove existing link: %w", err)
 		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("inspect existing link: %w", err)
 	}
 
 	// Try creating a junction first (works without admin rights)

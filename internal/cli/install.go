@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -40,6 +41,7 @@ The version can be:
 - An alias: latest, stable
 
 Examples:
+  phvm install 8.4 --profile minimal --install-deps
   phvm install 8.3
   phvm install 8.3.30
   phvm install latest
@@ -59,6 +61,7 @@ var (
 )
 
 func init() {
+	installCmd.Flags().Bool("install-deps", false, "Install missing build dependencies and recheck (may require administrator privileges)")
 	installCmd.Flags().IntVarP(&installJobs, "jobs", "j", 0, "Number of parallel build jobs (0: automatic)")
 	installCmd.Flags().StringVar(&installProfile, "profile", "common", "Build profile (minimal, common, full)")
 	installCmd.Flags().StringVar(&installConfigure, "configure", "", "Additional configure flags")
@@ -95,7 +98,7 @@ func runInstall(cmd *cobra.Command, args []string) error {
 	}
 
 	// Notify about dependencies that will be built
-	if doctor.GetOpenSSLMajorVersion() >= 3 {
+	if runtime.GOOS != "windows" && doctor.GetOpenSSLMajorVersion() >= 3 {
 		major, minor := parseVersionParts(version)
 		if major < 7 || (major == 7 && minor < 1) {
 			log.Info("PHP %s requires OpenSSL 1.0.2 - will build it automatically", version)
@@ -113,7 +116,8 @@ func runInstall(cmd *cobra.Command, args []string) error {
 	}
 
 	// Check the selected build environment before downloading source/dependencies.
-	requirements, err := doctor.CheckFor(ctx, doctor.Options{PHPVersion: version, Profile: effectiveConfig.General.DefaultProfile, ConfigFlags: configureBaseFlags, CustomFlags: configureCLIFlags, Paths: paths, GPGRequired: effectiveConfig.Verify.GPG && !effectiveConfig.Verify.GPGFallbackSHA256})
+	fix, _ := cmd.Flags().GetBool("install-deps")
+	requirements, err := doctor.Ensure(ctx, doctor.Options{PHPVersion: version, Profile: effectiveConfig.General.DefaultProfile, ConfigFlags: configureBaseFlags, CustomFlags: configureCLIFlags, Paths: paths, GPGRequired: effectiveConfig.Verify.GPG && !effectiveConfig.Verify.GPGFallbackSHA256}, client, fix)
 	if err != nil {
 		return fmt.Errorf("build requirements: %w", err)
 	}
@@ -179,7 +183,13 @@ func runInstall(cmd *cobra.Command, args []string) error {
 		logPath = ""
 	}
 	if buildErr != nil {
-		return &installBuildError{cause: buildErr, outputErr: flushErr, stage: buildStage(buildErr), detail: diagnostics.cause(), logPath: logPath}
+		stage := buildStage(buildErr)
+		detail := diagnostics.cause()
+		if stage == "PHP validation" || stage == "PHP installation" {
+			// A successful compiler's last line cannot diagnose a later failure.
+			detail = ""
+		}
+		return &installBuildError{cause: buildErr, outputErr: flushErr, stage: stage, detail: detail, logPath: logPath}
 	}
 	if flushErr != nil {
 		log.Warn("Build log is incomplete: %s", redact.Text(flushErr.Error()))
@@ -240,7 +250,10 @@ var uninstallCmd = &cobra.Command{
 	Args:              cobra.ExactArgs(1),
 	ValidArgsFunction: completeUninstallPHP,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		version := args[0]
+		version, err := core.NormalizeInstalledVersion(args[0])
+		if err != nil {
+			return fmt.Errorf("uninstall: %w", err)
+		}
 		paths := GetPaths()
 
 		installed := core.NewInstalledManager(paths)
@@ -250,7 +263,10 @@ var uninstallCmd = &cobra.Command{
 
 		// Check if it's the current version
 		current := core.NewCurrentManager(paths)
-		currentVer, _ := current.Get()
+		currentVer, err := current.Get()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("check current PHP before uninstall: %w", err)
+		}
 		if currentVer == version {
 			log.Warn("PHP %s is the current version", version)
 			log.Print("Switch to another version first: phvm use <version>")

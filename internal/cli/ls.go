@@ -35,7 +35,7 @@ var lsCmd = &cobra.Command{
 		}
 
 		currentVer, err := current.Get()
-		if err != nil && !os.IsNotExist(err) {
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("read current PHP: %w", err)
 		}
 		defaultVer, err := aliases.GetDefault()

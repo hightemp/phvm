@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -54,6 +55,9 @@ func CheckFor(ctx context.Context, opts Options) (*DoctorResult, error) {
 	}
 	if version.Patch < 0 {
 		version.Patch = 0
+	}
+	if runtime.GOOS == "windows" {
+		return windowsChecks(ctx, opts)
 	}
 	builder := build.NewBuilder(opts.Paths, nil)
 	if err := builder.SetProfile(opts.Profile); err != nil {
@@ -109,6 +113,10 @@ func CheckFor(ctx context.Context, opts Options) (*DoctorResult, error) {
 			result.Checks = append(result.Checks, checkLibrary(ctx, env, probe, true))
 		}
 	}
+	return summarize(ctx, result)
+}
+
+func summarize(ctx context.Context, result *DoctorResult) (*DoctorResult, error) {
 	result.AllOK = true
 	for _, check := range result.Checks {
 		if check.Deferred {

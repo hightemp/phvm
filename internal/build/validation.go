@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -54,7 +55,7 @@ func validatePHPInstallation(ctx context.Context, candidate, final, version stri
 		return nil, err
 	}
 	defer root.Close()
-	for _, name := range []string{filepath.Join("bin", core.PHPBinary()), "bin/php-config", "bin/phpize", "etc/php.ini", "include/php/Zend/zend_modules.h"} {
+	for _, name := range append(core.RequiredPHPFiles(), filepath.Join("bin", core.PHPBinary())) {
 		info, err := root.Lstat(filepath.FromSlash(name))
 		if err != nil {
 			return nil, err
@@ -69,7 +70,7 @@ func validatePHPInstallation(ctx context.Context, candidate, final, version stri
 	if err != nil {
 		return nil, err
 	}
-	fields := strings.Split(strings.TrimSpace(string(output)), "\n")
+	fields := strings.Split(strings.ReplaceAll(strings.TrimSpace(string(output)), "\r\n", "\n"), "\n")
 	if len(fields) != 6 || fields[0] != version || fields[1] != final || fields[5] != "cli" {
 		return nil, fmt.Errorf("PHP identity/version/prefix does not match requested installation: %s", redact.Text(string(output)))
 	}
@@ -80,17 +81,32 @@ func validatePHPInstallation(ctx context.Context, candidate, final, version stri
 	if err != nil || !filepath.IsLocal(extRel) || extRel == "." {
 		return nil, fmt.Errorf("PHP extension directory is outside final prefix")
 	}
-	config := filepath.Join(candidate, "bin", "php-config")
-	for _, item := range []struct{ flag, want string }{{"--prefix", final}, {"--version", version}, {"--extension-dir", fields[2]}} {
-		output, err := probePHP(ctx, env, config, item.flag)
+	headerPath := "include/php/Zend/zend_modules.h"
+	if runtime.GOOS == "windows" {
+		headerPath = "SDK/include/Zend/zend_modules.h"
+		if fields[3] != "0" || fields[4] != "0" || extRel != "ext" {
+			return nil, fmt.Errorf("expected a Windows NTS release with a private ext directory")
+		}
+		out, err := probePHP(ctx, env, php, "-n", "-r", "echo PHP_INT_SIZE, PHP_EOL, PHP_CONFIG_FILE_SCAN_DIR;")
 		if err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(string(output)) != item.want {
-			return nil, fmt.Errorf("php-config %s does not match PHP runtime", item.flag)
+		if strings.ReplaceAll(string(out), "\r\n", "\n") != "8\n"+filepath.Join(final, "etc", "conf.d") {
+			return nil, fmt.Errorf("unexpected Windows architecture or ini scan directory: %q", out)
+		}
+	} else {
+		config := filepath.Join(candidate, "bin", "php-config")
+		for _, item := range []struct{ flag, want string }{{"--prefix", final}, {"--version", version}, {"--extension-dir", fields[2]}} {
+			output, err := probePHP(ctx, env, config, item.flag)
+			if err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(string(output)) != item.want {
+				return nil, fmt.Errorf("php-config %s does not match PHP runtime", item.flag)
+			}
 		}
 	}
-	header, err := root.ReadFile(filepath.Join("include", "php", "Zend", "zend_modules.h"))
+	header, err := root.ReadFile(filepath.FromSlash(headerPath))
 	if err != nil {
 		return nil, err
 	}

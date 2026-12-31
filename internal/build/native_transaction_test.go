@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -38,12 +39,17 @@ func TestNativePHPTransactionalBuild(t *testing.T) {
 	if expected == "" || hex.EncodeToString(hash.Sum(nil)) != expected {
 		t.Fatal("native PHP archive SHA256 does not match supplied digest")
 	}
-	for _, tool := range []string{"tar", "make", "cc"} {
+	tools := []string{"tar", "make", "cc"}
+	if runtime.GOOS == "windows" {
+		tools = []string{"tar.exe", "cscript.exe", "powershell.exe"}
+	} else {
+		t.Setenv("PATH", "/usr/bin:/bin")
+	}
+	for _, tool := range tools {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("PATH", "/usr/bin:/bin")
 	for _, name := range []string{"CPPFLAGS", "CFLAGS", "CXXFLAGS", "LDFLAGS", "LIBS", "PKG_CONFIG_PATH", "PKG_CONFIG_LIBDIR"} {
 		t.Setenv(name, "")
 	}
@@ -51,9 +57,9 @@ func TestNativePHPTransactionalBuild(t *testing.T) {
 	if err := p.EnsureDirectories(); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Minute)
 	defer cancel()
-	b := NewBuilder(p, nil)
+	b := NewBuilder(p, remote.NewClient(remote.DefaultClientOptions()))
 	logPath := os.Getenv("PHVM_NATIVE_PHP_LOG")
 	if logPath == "" {
 		logPath = filepath.Join(t.TempDir(), "native-build.log")
@@ -82,8 +88,27 @@ func TestNativePHPTransactionalBuild(t *testing.T) {
 	if err != nil || string(output) != version {
 		t.Fatalf("published native PHP runtime: %v %s", err, output)
 	}
+	if runtime.GOOS == "windows" {
+		if err := core.NewCurrentManager(p).Set(version); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p.VersionConfD(version), "99-test.ini"), []byte("memory_limit=157M\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"PHPRC", "PHP_INI_SCAN_DIR"} {
+			t.Setenv(name, "")
+			if err := os.Unsetenv(name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.CommandContext(ctx, filepath.Join(p.Current, "bin", "php.exe"), "-r", `echo php_ini_loaded_file(), "|", ini_get("memory_limit");`)
+		actual, err := cmd.CombinedOutput()
+		if err != nil || string(actual) != p.VersionPhpIni(version)+"|157M" {
+			t.Fatalf("managed Windows configuration: %v %s", err, actual)
+		}
+	}
 	if transactions, _ := filepath.Glob(filepath.Join(p.Versions, ".php-install-*")); len(transactions) != 0 {
 		t.Fatal("native transaction not cleaned")
 	}
-	t.Logf("Native PHP %s: API %s, isolated source/configure/make/INSTALL_ROOT/runtime/publication verified", version, metadata.PHPAPI)
+	t.Logf("Native PHP %s: API %s, source build, runtime, SDK and publication verified", version, metadata.PHPAPI)
 }

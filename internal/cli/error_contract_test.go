@@ -207,3 +207,27 @@ func TestCLIStateInspectionReportsCorruption(t *testing.T) {
 		})
 	}
 }
+
+func TestCLIProtectsCurrentAndListsRemainingVersions(t *testing.T) {
+	withoutConfigEnv(t)
+	bin := buildTestCLI(t)
+	p := seedInstalledVersions(t)
+	for _, name := range []string{"v8.2.30", "php-8.2.30", "08.02.030", " 8.2.30 "} {
+		code, _, diagnostics := commandStreams(t, bin, p, "uninstall", name)
+		if code != 1 || !strings.Contains(diagnostics, "cannot uninstall current PHP") {
+			t.Fatalf("uninstall %q: %d %q", name, code, diagnostics)
+		}
+		if !core.NewInstalledManager(p).IsInstalled("8.2.30") {
+			t.Fatalf("active PHP removed by %q", name)
+		}
+	}
+	if code, _, diag := commandStreams(t, bin, p, "uninstall", "v8.2.30", "--force"); code != 0 {
+		t.Fatalf("forced uninstall: %s", diag)
+	}
+	if _, err := os.Lstat(p.Current); !os.IsNotExist(err) {
+		t.Fatalf("current link after uninstall: %v", err)
+	}
+	if code, out, diag := commandStreams(t, bin, p, "ls"); code != 0 || !strings.Contains(out, "8.3.30") || strings.Contains(out, "(current)") {
+		t.Fatalf("ls without current: %d %s %s", code, out, diag)
+	}
+}

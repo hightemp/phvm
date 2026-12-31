@@ -13,9 +13,9 @@ A fast, cross-platform PHP version manager inspired by [nvm](https://github.com/
 ## Features
 
 - **Install PHP from source** with configurable build profiles (minimal, common, full)
-- **Switch PHP versions** instantly via symlinks
+- **Switch PHP versions** via symlinks on Unix or directory junctions on Windows
 - **Manage php.ini** settings with profiles (development, production)
-- **Install PECL extensions** with automatic phpize/configure/make
+- **Manage extensions** on Linux, macOS and Windows. Build PECL packages from source on Linux and macOS.
 - **Shell integration** for bash, zsh, fish, and PowerShell
 - **Cross-platform** support for Linux, macOS, and Windows
 
@@ -29,11 +29,13 @@ A fast, cross-platform PHP version manager inspired by [nvm](https://github.com/
 curl -fsSL https://raw.githubusercontent.com/hightemp/phvm/main/scripts/install.sh | bash
 ```
 
-**Windows (PowerShell):**
+**Windows (Windows PowerShell 5.1 or PowerShell 7):**
 
 ```powershell
 iwr -useb https://raw.githubusercontent.com/hightemp/phvm/main/scripts/install.ps1 | iex
 ```
+
+For the x64 toolchain and a first PHP build, see [Native Windows builds](#native-windows-builds).
 
 Both installers download `checksums.txt` from the selected GitHub release and
 require exactly one valid SHA256 entry for the archive. Verification happens
@@ -64,7 +66,7 @@ eval "$(~/.phvm/bin/phvm init zsh)"
 
 **PowerShell ($PROFILE):**
 ```powershell
-Invoke-Expression (& ~/.phvm/bin/phvm init powershell)
+Invoke-Expression (& "$HOME\.phvm\bin\phvm.exe" init powershell | Out-String)
 ```
 
 `init` uses the effective phvm root. If `PHVM_DIR` is already set, sourcing the
@@ -118,7 +120,8 @@ phvm current
 
 | Command | Description |
 |---------|-------------|
-| `phvm install <version>` | Install a PHP version |
+| `phvm install <version>` | Install PHP from source using the available system tools |
+| `phvm install <version> --install-deps` | Install missing build dependencies, recheck, then build PHP |
 | `phvm uninstall <version>` | Remove an installed version |
 | `phvm use [version-or-alias]` | Switch to an explicit or project-selected installed version |
 | `phvm current` | Show active version |
@@ -128,12 +131,13 @@ phvm current
 
 ### PHP installation and reinstallation
 
-`phvm install <version> --force` rebuilds an installed version. PHP is configured
+`phvm install <version> --force` rebuilds an installed version. On Unix, PHP is configured
 with its final prefix and installed into a temporary directory using
 [PHP's `INSTALL_ROOT`](https://github.com/php/php-src/blob/PHP-8.3/build/Makefile.global).
+On Windows, phvm stages the outputs of `nmake` and `nmake build-devel`.
 The candidate stays outside the installed-version list until publication.
 
-Before publication, phvm checks the PHP version/prefix, CLI runtime, php-config,
+Before publication, phvm checks the PHP version/prefix, CLI runtime, platform SDK,
 module API in the installed headers and startup with the candidate configuration.
 Metadata is required and written as part of the candidate. Startup diagnostics
 or a metadata write error fail installation. User configuration, Composer
@@ -212,9 +216,15 @@ leaves the previous current version intact.
 
 ### Extensions
 
+On all three platforms, `phvm ext list` shows built-in and loadable modules.
+Use `ext enable` and `ext disable` for modules with their own loading ini file.
+On Windows this includes DLLs built with PHP, such as OpenSSL and intl.
+Building a separate PECL package with `ext install` currently requires the
+Unix `phpize`, `php-config`, `configure` and `make` toolchain.
+
 | Command | Description |
 |---------|-------------|
-| `phvm ext install <name>` | Install PECL extension |
+| `phvm ext install <name>` | Build and install a PECL extension on Linux or macOS |
 | `phvm ext uninstall <name>` | Remove exact configuration, metadata and verified owned library |
 | `phvm ext enable <name>` | Enable extension |
 | `phvm ext disable <name>` | Disable extension |
@@ -281,6 +291,7 @@ does not have a transaction guarantee.
 | Command | Description |
 |---------|-------------|
 | `phvm doctor` | Check build dependencies for the current PHP version |
+| `phvm doctor --php 8.4 --profile minimal --fix` | Prepare the selected build environment without building PHP |
 | `phvm doctor --php 8.5.11 --profile common` | Check a specific PHP version and profile, even before installation |
 | `phvm composer install [--php <version-or-alias>] [--version X.Y.Z]` | Install the newest compatible or an exact Composer release for one PHP |
 | `phvm composer update [--php <version-or-alias>]` | Verify and atomically update Composer for one PHP |
@@ -480,7 +491,8 @@ version; explicit flags using an obsolete spelling are rejected with an error.
 
 ### Configure arguments
 
-Use repeatable `--configure-flag` for one exact argument per option. Commas,
+The [Windows builder](#native-windows-builds) accepts simple feature switches.
+On Unix use repeatable `--configure-flag` for one exact argument per option. Commas,
 spaces and shell-looking text inside its value are retained as data:
 
 ```bash
@@ -876,7 +888,7 @@ tools produce warnings. `install` runs the same checks after version resolution
 and before downloading PHP source or building dependencies; an already installed
 version is left alone unless `--force` is requested.
 
-Doctor prints `CC`, its executable/symlink target, the linker reported by the
+On Unix, doctor prints `CC`, its executable/symlink target, the linker reported by the
 compiler, `CXX`, `PKG_CONFIG`, selected `.pc` paths, `PATH`, compiler/linker flags
 and pkg-config search variables. It uses the builder's merged configure flags
 and environment, including existing private dependencies. Library checks compile
@@ -906,6 +918,74 @@ run the first command for your platform. For `full`, run both commands.
 Check the result with `phvm doctor --php 8.3 --profile common` or
 `phvm doctor --php 8.3 --profile full`. Adjust the version and flags to match
 your build.
+
+### Preparing build dependencies
+
+The CLI syntax is shared across Linux, macOS and Windows. A plain `doctor`
+checks the selected target without installing packages. The two opt-in flags
+below allow system changes. Use either the separate preparation step or the
+combined installation:
+
+```sh
+phvm doctor --php 8.4 --profile minimal
+phvm doctor --php 8.4 --profile minimal --fix
+phvm install 8.4 --profile minimal
+
+# Alternatively, prepare and build in one command
+phvm install 8.4 --profile minimal --install-deps
+```
+
+On Linux, package installation uses apt-get, dnf, yum or pacman for known
+distributions and invokes sudo when needed. On macOS, install the Xcode
+Command Line Tools and Homebrew first. The flags install known required
+packages and repeat the checks. Toolchain conflicts may still require
+manual correction. Private dependencies stay under phvm's control.
+
+### Native Windows builds
+
+After [installing phvm](#installation) for Windows x64 and
+[initializing PowerShell](#shell-setup), run:
+
+```powershell
+phvm doctor --php 8.4 --profile minimal
+phvm install 8.4 --profile minimal --install-deps
+phvm use 8.4
+php -v
+php --ini
+```
+
+The Windows build targets x64 non-thread-safe CLI releases. PHP 8.2–8.3
+select VS 2019, 8.4–8.5 select VS 2022 and 8.6 selects VS 2026. Start with
+PHP 8.4 on Windows 10. Other branches need their corresponding compiler
+and operating system support. The [PHP toolchain matrix](https://wiki.php.net/internals/windows/php-windows-builder)
+describes the compiler requirements.
+
+- `doctor` uses vswhere and a compile/link probe. `--fix` or `--install-deps`
+  can install Visual Studio C++ Build Tools, ATL and the Windows SDK, or add
+  missing components to the selected installation. PowerShell checks Microsoft's
+  Authenticode signature before launching the installer. Approve the UAC prompt
+  if requested. If Windows requires a restart, restart manually and retry.
+- phvm downloads the [PHP SDK](https://github.com/php/php-sdk-binary-tools)
+  and library archives to `cache\downloads`. It checks the SHA256 pins in
+  [winbuild](internal/winbuild/plan.go) and [packages.lock](internal/winbuild/packages.lock)
+  before extraction. `doctor --fix` can populate this cache in advance.
+  The normal PHP source checksum and GPG policy still apply to the
+  `.tar.gz` source release. The Windows builder never fetches a prebuilt PHP runtime.
+- The SDK requires a short local `TEMP` path without spaces or shell
+  metacharacters. The installation root may contain spaces. Use
+  `--jobs 2` to select two MSVC compilation workers. `minimal` builds the CLI,
+  `common` adds modules including OpenSSL, curl, mbstring and SQLite, and
+  `full` also requests GD, intl, ZIP and additional database drivers.
+  Unix-specific features such as FPM and pcntl are unavailable. Use simple
+  switches such as `--configure-flag=--enable-bcmath`. Custom toolchain paths
+  and shell expressions are rejected.
+- phvm adds the version's `etc` directory to the Windows ini search path in
+  the extracted source tree. It builds with MSVC and nmake, stages `bin\php.exe`,
+  the runtime DLLs, `ext`, `etc\php.ini`, `etc\conf.d` and `SDK\phpize.bat`,
+  then verifies the CLI and module API before and after publication.
+  `use` creates a local directory junction. Close running PHP processes before
+  removing or replacing a version. Native PECL builds and a Windows Composer
+  launcher remain separate work.
 
 ### Ubuntu/Debian
 

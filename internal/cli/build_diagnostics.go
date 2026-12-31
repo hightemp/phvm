@@ -72,6 +72,10 @@ func (d *buildDiagnostics) finishLine(newline bool) error {
 	plain := strings.TrimSpace(line)
 	if plain != "" {
 		plain = shortDiagnosticLine(plain)
+		// configure.js writes the ignored argument on the next line.
+		if strings.HasSuffix(d.last, "invalid, and therefore ignored:") && strings.HasPrefix(plain, "--") {
+			plain = shortDiagnosticLine("configure: error: unsupported Windows option " + plain)
+		}
 		d.last = plain
 		if rank := diagnosticRank(plain); rank > d.bestRank {
 			d.best, d.bestRank = plain, rank
@@ -108,7 +112,7 @@ func shortDiagnosticLine(line string) string {
 func diagnosticRank(line string) int {
 	text := strings.ToLower(line)
 	switch {
-	case strings.Contains(text, "fatal error:"):
+	case strings.Contains(text, "fatal error:"), strings.Contains(text, "fatal error c"), strings.Contains(text, "error lnk"), strings.Contains(text, "error c2"):
 		return 120
 	case strings.Contains(text, "cannot find -l"), strings.Contains(text, "library not found"):
 		return 110
@@ -181,6 +185,8 @@ func buildStage(err error) string {
 		return "configure"
 	case strings.HasPrefix(s, "make install:"):
 		return "make install"
+	case strings.HasPrefix(s, "run Windows SDK"):
+		return "Windows SDK configure/nmake"
 	case strings.HasPrefix(s, "make:"):
 		return "make"
 	case strings.HasPrefix(s, "validate staged PHP:"):

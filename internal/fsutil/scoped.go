@@ -58,6 +58,12 @@ func OpenScopedDir(base, path string, create bool) (*os.Root, error) {
 	return root.OpenRoot(rel)
 }
 
+// ReservedName reports whether a file name without extension is a Windows device.
+func ReservedName(stem string) bool {
+	stem = strings.ToUpper(stem)
+	return stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || (len(stem) == 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) && stem[3] >= '1' && stem[3] <= '9')
+}
+
 // ValidateName validates a portable single path component.
 func ValidateName(name string) error {
 	if name == "" || strings.HasPrefix(name, ".") || strings.Contains(name, "..") || strings.HasSuffix(name, ".") {
@@ -69,11 +75,16 @@ func ValidateName(name string) error {
 			return fmt.Errorf("invalid name %q", name)
 		}
 	}
-	stem := strings.ToUpper(strings.SplitN(name, ".", 2)[0])
-	if stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || (len(stem) == 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) && stem[3] >= '1' && stem[3] <= '9') {
+	if ReservedName(strings.SplitN(name, ".", 2)[0]) {
 		return fmt.Errorf("reserved name %q", name)
 	}
 	return nil
+}
+
+// IsLocalLink reports whether a symlink at the relative path name points
+// lexically inside the same root.
+func IsLocalLink(name, target string) bool {
+	return !filepath.IsAbs(target) && filepath.VolumeName(target) == "" && filepath.IsLocal(filepath.Join(filepath.Dir(name), target))
 }
 
 // AtomicWriteRoot publishes a file using operations confined to root.

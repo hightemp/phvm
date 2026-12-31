@@ -52,6 +52,20 @@ func TestDirectorySizeCountsFilesAndRejectsLinks(t *testing.T) {
 	if size, err := DirectorySize(dir); err != nil || size != 5 {
 		t.Errorf("directory size=%d error=%v", size, err)
 	}
+	if err := os.Symlink("file", filepath.Join(dir, "local")); err == nil {
+		if size, err := DirectorySize(dir); err != nil || size != 5 {
+			t.Errorf("link inside the installation: size=%d error=%v", size, err)
+		}
+		if err := os.Symlink(filepath.Join("..", "outside"), filepath.Join(dir, "escape")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := DirectorySize(dir); err == nil {
+			t.Error("link outside the installation accepted")
+		}
+		if err := os.Remove(filepath.Join(dir, "escape")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.Symlink(filepath.Join(dir, "file"), filepath.Join(dir, "link")); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}

@@ -148,6 +148,9 @@ func (v *Verifier) verifyGPG(ctx context.Context, filePath, ascPath, keyringURL 
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
+		if signer := unknownSigner(string(output)); signer != "" {
+			return "", fmt.Errorf("%w: the PHP keyring has no public key %s, which signed this release", ErrGPGUnavailable, signer)
+		}
 		return "", fmt.Errorf("invalid GPG signature: %w: %s", err, output)
 	}
 	signer := ""
@@ -179,6 +182,37 @@ func (v *Verifier) verifyGPG(ctx context.Context, filePath, ascPath, keyringURL 
 		return signer, nil
 	}
 	return "", fmt.Errorf("GPG did not report a valid signature")
+}
+
+// unknownSigner returns the key that is missing from the keyring when this is
+// the only reason why gpg could not check the signature. php.net removes keys
+// of former release managers, so old releases cannot be checked. This gives no
+// more trust than an absent signature file.
+func unknownSigner(status string) string {
+	signer := ""
+	for line := range strings.Lines(status) {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] != "[GNUPG:]" {
+			continue
+		}
+		switch fields[1] {
+		case "NEWSIG", "FAILURE", "KEY_CONSIDERED", "PLAINTEXT", "PLAINTEXT_LENGTH":
+		case "ERRSIG":
+			// Fields: key, public key and hash algorithms, class, time, reason.
+			// Reason 9 is a missing public key.
+			if len(fields) < 8 || fields[7] != "9" {
+				return ""
+			}
+		case "NO_PUBKEY":
+			if len(fields) < 3 {
+				return ""
+			}
+			signer = fields[2]
+		default:
+			return ""
+		}
+	}
+	return signer
 }
 
 // IsGPGAvailable checks if gpg is available on the system.

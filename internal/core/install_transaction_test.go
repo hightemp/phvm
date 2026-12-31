@@ -9,7 +9,7 @@ import (
 )
 
 func TestRecoverInterruptedPHPPublication(t *testing.T) {
-	for _, phase := range []string{"building", "old moved", "candidate moved", "committed", "new interrupted", "foreign owner"} {
+	for _, phase := range []string{"building", "old moved", "candidate moved", "committed", "new interrupted", "foreign owner", "removal interrupted", "candidate withdrawn"} {
 		t.Run(phase, func(t *testing.T) {
 			p := resolverPaths(t)
 			if err := NewCurrentManager(p).Set("8.3.30"); err != nil {
@@ -52,6 +52,16 @@ func TestRecoverInterruptedPHPPublication(t *testing.T) {
 					meta.InstallationID = "fedcba9876543210"
 				}
 				if err := meta.Save(p.VersionMetadata("8.3.30")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if phase == "removal interrupted" || phase == "candidate withdrawn" {
+				// Partially deleted candidate: metadata is already gone.
+				dir := p.VersionBin("8.3.30")
+				if phase == "candidate withdrawn" {
+					dir = filepath.Join(name, "failed", "bin")
+				}
+				if err := os.MkdirAll(dir, 0755); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -38,6 +38,12 @@ func TestMain(m *testing.M) {
 		case "unknown":
 			_, _ = os.Stdout.WriteString("[GNUPG:] ERRSIG 89ABCDEF 1 10 00 0 9\n[GNUPG:] NO_PUBKEY 89ABCDEF\n")
 			os.Exit(2)
+		case "unknown-and-bad":
+			_, _ = os.Stdout.WriteString("[GNUPG:] ERRSIG 89ABCDEF 1 10 00 0 9\n[GNUPG:] NO_PUBKEY 89ABCDEF\n[GNUPG:] BADSIG 89ABCDEF Test Release Key\n")
+			os.Exit(1)
+		case "unsupported":
+			_, _ = os.Stdout.WriteString("[GNUPG:] ERRSIG 89ABCDEF 1 10 00 0 4\n[GNUPG:] NO_PUBKEY 89ABCDEF\n")
+			os.Exit(2)
 		case "no-status":
 			_, _ = os.Stdout.WriteString("gpg: something succeeded\n")
 		case "stderr-status":
@@ -108,8 +114,23 @@ func TestVerifyRealGPG(t *testing.T) {
 	run(homes[1], "--armor", "--detach-sign", "--output", asc, payload)
 	t.Setenv("GNUPGHOME", homes[1])
 	result, err = v.Verify(context.Background(), payload, sum, asc, PHPKeyringURL)
-	if err == nil || result.GPGVerified || result.GPGSkipped {
+	if err != nil || result.GPGVerified || !result.GPGSkipped {
+		t.Errorf("personal key must leave the signature unchecked: %+v %v", result, err)
+	}
+	v.SetGPGFallback(false)
+	if result, err = v.Verify(context.Background(), payload, sum, asc, PHPKeyringURL); err == nil || result.GPGVerified {
 		t.Errorf("personal key bypassed trust anchor: %+v %v", result, err)
+	}
+	v.SetGPGFallback(true)
+	run(homes[0], "--yes", "--armor", "--detach-sign", "--output", asc, payload)
+	if err := os.WriteFile(payload, []byte("modified after signing"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if sum, err = v.ComputeSHA256(payload); err != nil {
+		t.Fatal(err)
+	}
+	if result, err = v.Verify(context.Background(), payload, sum, asc, PHPKeyringURL); err == nil || result.GPGSkipped {
+		t.Errorf("bad signature accepted: %+v %v", result, err)
 	}
 }
 
@@ -161,7 +182,10 @@ func TestVerifyGPGStates(t *testing.T) {
 	}{
 		{"valid", "valid", true, true, true, true, false, true, false},
 		{"bad signature never falls back", "bad", true, true, true, true, true, false, false},
-		{"unknown signing key", "unknown", true, true, true, true, true, false, false},
+		{"strict unknown signing key", "unknown", true, false, true, true, true, false, false},
+		{"retired signing key", "unknown", true, true, true, true, false, false, true},
+		{"unknown key does not hide a bad signature", "unknown-and-bad", true, true, true, true, true, false, false},
+		{"unsupported algorithm", "unsupported", true, true, true, true, true, false, false},
 		{"missing status", "no-status", true, true, true, true, true, false, false},
 		{"status must come from stdout", "stderr-status", true, true, true, true, true, false, false},
 		{"revoked signer", "revoked", true, true, true, true, true, false, false},

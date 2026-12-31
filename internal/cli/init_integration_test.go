@@ -31,7 +31,7 @@ func TestInitQuotesRootsForEveryShell(t *testing.T) {
 		{shell.Bash, `a'\''b\c $dollar $(touch marker) "quoted" ‘curly’`},
 		{shell.Zsh, `a'\''b\c $dollar $(touch marker) "quoted" ‘curly’`},
 		{shell.Fish, `a\'b\\c $dollar $(touch marker) "quoted" ‘curly’`},
-		{shell.PowerShell, `a''b\c $dollar $(touch marker) "quoted" ‘‘curly’’`},
+		{shell.PowerShell, `a''b\\c $dollar $(touch marker) "quoted" \u2018curly\u2019`},
 	} {
 		t.Run(string(tc.shell), func(t *testing.T) {
 			script := shell.GetInitScript(tc.shell, root)

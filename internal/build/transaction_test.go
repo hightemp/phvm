@@ -145,6 +145,89 @@ func snapshotInstallation(t *testing.T, dir string) map[string]string {
 	return out
 }
 
+func TestReinstallKeepsLocalLinksOnly(t *testing.T) {
+	for target, valid := range map[string]bool{"phar.phar": true, "../../../outside": false} {
+		b, opts := transactionFixture(t, "", true)
+		link := filepath.Join(b.paths.VersionBin(opts.Version), "phar")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Build(context.Background(), opts); (err == nil) != valid {
+			t.Errorf("link to %s: %v", target, err)
+		}
+		if got, err := os.Readlink(link); err != nil || got != target {
+			t.Errorf("link to %s became %q: %v", target, got, err)
+		}
+	}
+}
+
+func TestOPcacheLoaderKeepsUserChoice(t *testing.T) {
+	const binary = "/php/ext/opcache.so"
+	loader := opcacheHeader + "\nzend_extension=\"" + binary + "\"\n"
+	for _, tt := range []struct{ file, before, after string }{
+		{"", "", loader},
+		{"conf.d/10-opcache.ini", opcacheHeader + "\nzend_extension=\"/old/opcache.so\"\nopcache.jit=off\n", loader + "opcache.jit=off\n"},
+		{"conf.d/10-opcache.ini.disabled", loader, loader},
+		{"conf.d/mine.ini", "zend_extension = opcache\n", "zend_extension = opcache\n"},
+		{"php.ini", "zend_extension=opcache.so ; mine\n", "zend_extension=opcache.so ; mine\n"},
+	} {
+		dir := t.TempDir()
+		etc := filepath.Join(dir, "etc")
+		if err := os.MkdirAll(filepath.Join(etc, "conf.d"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(etc, "php.ini"), []byte(";zend_extension=opcache\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if tt.file != "" {
+			if err := os.WriteFile(filepath.Join(etc, tt.file), []byte(tt.before), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := enableOPcache(dir, binary); err != nil {
+			t.Fatal(err)
+		}
+		loaders := 0
+		for _, pattern := range []string{"php.ini", "conf.d/*"} {
+			files, _ := filepath.Glob(filepath.Join(etc, pattern))
+			for _, file := range files {
+				data, err := os.ReadFile(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if loadsOPcache(data) {
+					loaders++
+					if string(data) != tt.after {
+						t.Errorf("%s: %s has %q", tt.file, file, data)
+					}
+				}
+			}
+		}
+		if loaders != 1 {
+			t.Errorf("%s: %d OPcache loaders", tt.file, loaders)
+		}
+	}
+}
+
+func TestOldSourcesBuildWithRecentLibxml(t *testing.T) {
+	for version, patched := range map[string]bool{"5.6.40": true, "7.4.33": true, "8.0.30": true, "8.1.34": false} {
+		dir := t.TempDir()
+		file := filepath.Join(dir, "ext", "libxml", "libxml.c")
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("int compression ATTRIBUTE_UNUSED)\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := patchSource(dir, version); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := os.ReadFile(file); err != nil || (string(data) == "int compression)\n") != patched {
+			t.Errorf("%s: %q %v", version, data, err)
+		}
+	}
+}
+
 func TestFailedPHPBuildPreservesPreviousInstallation(t *testing.T) {
 	for _, failure := range []string{"configure", "make", "install", "post install", "wrong version", "ABI", "startup warning", "metadata", "ini"} {
 		t.Run(failure, func(t *testing.T) {

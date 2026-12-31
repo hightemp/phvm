@@ -14,6 +14,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/hightemp/phvm/internal/fsutil"
 )
@@ -41,7 +43,8 @@ type packageManifest struct {
 // PECLManifest describes independently fetched channel metadata, not a signature.
 type PECLManifest struct {
 	Name, Version, Module string
-	Files                 map[string]string
+	Files                 map[string]string // MD5 by path, empty if not published.
+	Unchecked             int               // Files without a published checksum.
 }
 
 func decodePackage(data []byte, name, version string) (*packageManifest, error) {
@@ -82,14 +85,28 @@ func PECLPackageModule(data []byte, name string) (string, error) {
 	return manifest.Module, nil
 }
 
+// safeArchivePath accepts any file name that extracts inside the build directory
+// on every supported system, including dotfiles and names with spaces.
 func safeArchivePath(name string) error {
 	if name == "" || path.IsAbs(name) || path.Clean(name) != name || strings.Contains(name, "\\") {
 		return fmt.Errorf("unsafe PECL archive path %q", name)
 	}
 	for _, part := range strings.Split(name, "/") {
-		if err := fsutil.ValidateName(part); err != nil {
+		if err := safeArchiveName(part); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func safeArchiveName(name string) error {
+	// Windows drops trailing dots and spaces and reserves some characters.
+	if name == "" || strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") || strings.ContainsAny(name, `<>:"|?*`) || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
+		return fmt.Errorf("unsafe PECL archive name %q", name)
+	}
+	stem, _, _ := strings.Cut(name, ".")
+	if fsutil.ReservedName(strings.TrimRight(stem, " ")) {
+		return fmt.Errorf("reserved PECL archive name %q", name)
 	}
 	return nil
 }
@@ -124,7 +141,8 @@ func (api *PECLAPI) GetManifest(ctx context.Context, name, version string) (*PEC
 	}
 	manifest := &PECLManifest{Name: name, Version: version, Module: parsed.Module, Files: make(map[string]string)}
 	add := func(prefix string, file manifestFile) error {
-		name := file.Name
+		// Some packages anchor paths at the package root: "/src/class.c".
+		name := strings.TrimPrefix(file.Name, "/")
 		if prefix != "" {
 			name = prefix + "/" + name
 		}
@@ -132,8 +150,16 @@ func (api *PECLAPI) GetManifest(ctx context.Context, name, version string) (*PEC
 			return err
 		}
 		hash := strings.ToLower(file.MD5)
+		if hash == "" {
+			if _, ok := manifest.Files[name]; ok {
+				return fmt.Errorf("repeated PECL file without a checksum: %s", name)
+			}
+			manifest.Files[name] = ""
+			manifest.Unchecked++
+			return nil
+		}
 		if len(hash) != 32 {
-			return fmt.Errorf("PECL file checksum missing or invalid: %s", name)
+			return fmt.Errorf("PECL file checksum is invalid: %s", name)
 		}
 		if _, err := hex.DecodeString(hash); err != nil {
 			return err
@@ -151,13 +177,14 @@ func (api *PECLAPI) GetManifest(ctx context.Context, name, version string) (*PEC
 			return fmt.Errorf("PECL manifest nesting exceeds limit")
 		}
 		if prefix != "" || dir.Name != "/" {
-			if err := safeArchivePath(dir.Name); err != nil {
+			name := strings.TrimPrefix(dir.Name, "/")
+			if err := safeArchivePath(name); err != nil {
 				return err
 			}
 			if prefix == "" {
-				prefix = dir.Name
+				prefix = name
 			} else {
-				prefix += "/" + dir.Name
+				prefix += "/" + name
 			}
 		}
 		for _, file := range dir.Files {
@@ -183,7 +210,7 @@ func (api *PECLAPI) GetManifest(ctx context.Context, name, version string) (*PEC
 		}
 	}
 	if len(manifest.Files) == 0 {
-		return nil, fmt.Errorf("PECL manifest has no checked files")
+		return nil, fmt.Errorf("PECL manifest lists no files")
 	}
 	return manifest, nil
 }
@@ -292,6 +319,13 @@ func ValidatePECLArchive(ctx context.Context, filename, name, version string, ma
 			expected, ok := manifest.Files[key]
 			if !ok {
 				return fmt.Errorf("PECL file is absent from channel manifest: %s", key)
+			}
+			if expected == "" {
+				if checked[key] {
+					return fmt.Errorf("duplicate PECL archive entry: %s", entry)
+				}
+				checked[key] = true
+				continue
 			}
 			hash := md5.New()
 			if _, err := io.CopyN(hash, tr, header.Size); err != nil {

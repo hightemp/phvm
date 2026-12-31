@@ -183,6 +183,10 @@ func (i *Installer) install(ctx context.Context, opts InstallOptions) error {
 		return err
 	}
 	method := "pecl-https-manifest"
+	if manifest != nil && manifest.Unchecked > 0 {
+		log.Warn("PECL publishes no checksums for %d of %d files in %s %s; use --sha256 to pin the archive", manifest.Unchecked, len(manifest.Files), opts.Name, version)
+		method = "pecl-https-partial-manifest"
+	}
 	if opts.SHA256 != "" {
 		method = "sha256-pinned"
 	}

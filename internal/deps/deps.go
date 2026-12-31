@@ -19,6 +19,10 @@ import (
 	"github.com/hightemp/phvm/internal/toolchain"
 )
 
+// defaultCFlags are configure's own defaults. It drops them, including
+// optimization, as soon as CFLAGS carries anything such as a private include path.
+const defaultCFlags = "-g -O2"
+
 // Dependency represents a library dependency.
 type Dependency struct {
 	Name         string
@@ -374,7 +378,11 @@ func dependencyEnvironment(names []string, depsDir string) toolchain.Environment
 			continue
 		}
 		value := strings.Join(item.flags, item.separator)
-		if existing := base.Value(item.key, ""); existing != "" {
+		fallback := ""
+		if item.key == "CFLAGS" {
+			fallback = defaultCFlags
+		}
+		if existing := base.Value(item.key, fallback); existing != "" {
 			value += item.separator + existing
 		}
 		overrides = append(overrides, item.key+"="+value)
@@ -623,9 +631,10 @@ func (m *DepsManager) buildEnv(phpVersion string, deps []Dependency) []string {
 	if len(cflags) > 0 {
 		existingCflags := os.Getenv("CFLAGS")
 		newCflags := strings.Join(cflags, " ")
-		if existingCflags != "" {
-			newCflags = newCflags + " " + existingCflags
+		if existingCflags == "" {
+			existingCflags = defaultCFlags
 		}
+		newCflags += " " + existingCflags
 		env = append(env, "CFLAGS="+newCflags)
 		newCPPFlags := strings.Join(cflags, " ")
 		if existing := os.Getenv("CPPFLAGS"); existing != "" {

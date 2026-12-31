@@ -105,11 +105,14 @@ func recoverInstallation(root *os.Root, name string, tx InstallTransaction) erro
 			return fmt.Errorf("unexpected previous installation")
 		}
 		if finalErr == nil && (backupErr == nil || !tx.HadPrevious) {
-			if err := checkInstallationOwner(root, tx.Version, tx.ID); err != nil {
+			// Candidates are published with metadata. Missing metadata means that
+			// phvm 1.3.0 or older was interrupted while removing the candidate.
+			if err := checkInstallationOwner(root, tx.Version, tx.ID); err != nil && !os.IsNotExist(err) {
 				return err
 			}
-			if err := root.RemoveAll(tx.Version); err != nil {
-				return err
+			// Move first: an interrupted removal must not block later recovery.
+			if err := root.Rename(tx.Version, filepath.Join(name, "failed")); err != nil {
+				return fmt.Errorf("withdraw interrupted PHP installation: %w", err)
 			}
 		}
 		if backupErr == nil {

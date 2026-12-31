@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/hightemp/phvm/internal/fsutil"
 )
 
 const (
@@ -134,6 +136,7 @@ func existingDiskPath(path string) (string, error) {
 }
 
 // DirectorySize counts existing regular files without following symlinks.
+// Only relative links inside the directory, such as bin/phar, are accepted.
 // A missing directory has zero footprint.
 func DirectorySize(path string) (uint64, error) {
 	root, err := os.Lstat(path)
@@ -157,6 +160,20 @@ func DirectorySize(path string) (uint64, error) {
 		info, err := entry.Info()
 		if err != nil {
 			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, err := os.Readlink(name)
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(path, name)
+			if err != nil {
+				return err
+			}
+			if !fsutil.IsLocalLink(rel, target) {
+				return fmt.Errorf("existing installation contains a link outside its directory: %s", name)
+			}
+			return nil
 		}
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("existing installation contains a nonregular file: %s", name)

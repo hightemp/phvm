@@ -291,6 +291,95 @@ func removeExact(ctx context.Context, paths *core.Paths, version, name string) e
 	return applyFileChanges(i.root, changes)
 }
 
+// enableExact also accepts a library that has no loading ini yet, such as a
+// shared module bundled with PHP.
+func enableExact(ctx context.Context, paths *core.Paths, version, name string) error {
+	i, err := readInventory(paths, version)
+	if err != nil {
+		return err
+	}
+	defer i.root.Close()
+	e, err := i.resolve(name)
+	if err != nil && !errors.Is(err, ErrExtensionNotFound) {
+		return err
+	}
+	if err == nil && (e.packageKey != "" || len(e.files) > 0) {
+		return setEnabled(paths, version, name, true)
+	}
+	module := canonicalModule(name)
+	php := filepath.Join(paths.VersionBin(i.version), core.PHPBinary())
+	builtin, err := probeModules(ctx, php, "-n", "-m")
+	if err != nil {
+		return err
+	}
+	if builtin[module] {
+		return fmt.Errorf("module %s is built into PHP %s and always enabled", module, i.version)
+	}
+	output, err := phpOutput(ctx, php, "-n", "-r", "echo PHP_EXTENSION_DIR;")
+	if err != nil {
+		return err
+	}
+	extDir := strings.TrimSpace(string(output))
+	dir, err := filepath.Rel(paths.VersionDir(i.version), extDir)
+	if err != nil || !filepath.IsLocal(dir) {
+		return fmt.Errorf("%w: %s", ErrExtensionNotFound, name)
+	}
+	binary := filepath.Join(dir, extensionBinary(module))
+	if err := regularPath(i.root, binary); err != nil {
+		return err
+	}
+	if _, err := i.root.Lstat(binary); os.IsNotExist(err) {
+		return fmt.Errorf("%w: %s", ErrExtensionNotFound, name)
+	} else if err != nil {
+		return err
+	}
+	absolute, err := filepath.Abs(filepath.Join(paths.VersionDir(i.version), binary))
+	if err != nil {
+		return err
+	}
+	args, err := validationArgs(i, module, absolute, extDir)
+	if err != nil {
+		return err
+	}
+	loaded, err := probeModules(ctx, php, args...)
+	if err != nil {
+		return err
+	}
+	if !loaded[module] {
+		return fmt.Errorf("module %s did not load with PHP %s", module, i.version)
+	}
+	// The same names and order as for modules enabled during installation.
+	prefix := "20-"
+	if module == "opcache" {
+		prefix = "10-"
+	}
+	path := filepath.Join("etc", "conf.d", prefix+module+".ini")
+	for _, existing := range []string{path, path + ".disabled"} {
+		if _, err := i.root.Lstat(existing); err == nil {
+			return fmt.Errorf("refusing to overwrite an unowned ini")
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	content, err := loadingIni(module, module, absolute)
+	if err != nil {
+		return err
+	}
+	return applyFileChanges(i.root, []fileChange{{path: path, data: content, mode: 0644}})
+}
+
+// loadingIni returns a conf.d file that loads one module by absolute path.
+func loadingIni(name, module, absolute string) ([]byte, error) {
+	directive := "extension"
+	if isZendExtension(module) {
+		directive = "zend_extension"
+	}
+	if strings.ContainsAny(absolute, "\r\n\"") {
+		return nil, fmt.Errorf("extension binary path cannot be represented in ini")
+	}
+	return []byte(fmt.Sprintf("; Extension %s\n%s=\"%s\"\n", name, directive, filepath.ToSlash(absolute))), nil
+}
+
 func setEnabled(paths *core.Paths, version, name string, enabled bool) error {
 	i, err := readInventory(paths, version)
 	if err != nil {

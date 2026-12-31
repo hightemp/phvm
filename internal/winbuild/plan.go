@@ -162,7 +162,7 @@ func NewPlan(version, profile string, config, explicit []string) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	p.Flags = configure.Merge(flags, overrides)
+	p.Flags = configure.Merge(flags, defaultSwitches(v, configure.Merge(flags, overrides)), overrides)
 	for line := range strings.Lines(packages) {
 		fields := strings.Fields(line)
 		if len(fields) != 3 {
@@ -179,6 +179,27 @@ func NewPlan(version, profile string, config, explicit []string) (Plan, error) {
 		p.libs = append(p.libs, archive{Name: name, SHA256: fields[1], URL: url})
 	}
 	return p, nil
+}
+
+// defaultSwitches restores upstream defaults that --disable-all turns off
+// although they are not extensions: JIT, compiler hardening and library checks.
+func defaultSwitches(v *core.Version, flags []string) []string {
+	branch := v.Major*10 + v.Minor
+	out := []string{"--enable-security-flags"}
+	if branch > 70 || v.Patch < 0 || v.Patch >= 12 { // Added in 7.0.12.
+		out = append(out, "--with-pcre-jit")
+	}
+	opcache := branch >= 85 || configure.Enabled(flags, "opcache", false)
+	if opcache && branch < 74 {
+		out = append(out, "--enable-opcache-file")
+	}
+	if opcache && branch >= 80 {
+		out = append(out, "--enable-opcache-jit")
+	}
+	if branch >= 81 {
+		out = append(out, "--enable-vs-link-compat")
+	}
+	return out
 }
 
 // Include transitive native dependencies. A plain minimal CLI needs only

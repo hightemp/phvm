@@ -44,6 +44,34 @@ func TestWindowsProfiles(t *testing.T) {
 	}
 }
 
+func TestWindowsKeepsUpstreamDefaults(t *testing.T) {
+	const pcre, security, file, jit, compat = "--with-pcre-jit", "--enable-security-flags", "--enable-opcache-file", "--enable-opcache-jit", "--enable-vs-link-compat"
+	for _, tt := range []struct {
+		version, profile string
+		custom, want     []string
+	}{
+		{"7.0.0", "minimal", nil, []string{security}},
+		{"7.0.33", "common", nil, []string{pcre, security, file}},
+		{"7.4.33", "common", nil, []string{pcre, security}},
+		{"8.0.30", "common", nil, []string{pcre, security, jit}},
+		{"8.4.29", "common", nil, []string{pcre, security, jit, compat}},
+		{"8.4.29", "minimal", nil, []string{pcre, security, compat}},
+		{"8.4.29", "common", []string{"--disable-opcache"}, []string{pcre, security, compat}},
+		{"8.4.29", "common", []string{"--disable-opcache-jit", "--without-pcre-jit"}, []string{security, compat}},
+		{"8.6.1", "minimal", nil, []string{pcre, security, jit, compat}},
+	} {
+		p, err := NewPlan(tt.version, tt.profile, nil, tt.custom)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, flag := range []string{pcre, security, file, jit, compat} {
+			if slices.Contains(p.Flags, flag) != slices.Contains(tt.want, flag) {
+				t.Errorf("PHP %s %s %v: wrong %s in %v", tt.version, tt.profile, tt.custom, flag, p.Flags)
+			}
+		}
+	}
+}
+
 func TestWindowsOverrides(t *testing.T) {
 	p, err := NewPlan("8.4", "common", []string{"--enable-gd", "--with-zip"}, []string{"--disable-gd", "--without-zlib"})
 	if err != nil {

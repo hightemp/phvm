@@ -88,6 +88,18 @@ func CheckFor(ctx context.Context, opts Options) (*DoctorResult, error) {
 	} {
 		result.Checks = append(result.Checks, checkTool(ctx, env, spec.key, spec.command, spec.required))
 	}
+	if runtime.GOOS == "linux" {
+		// GNU tar runs xz for php.net archives; bsdtar on macOS has it built in.
+		result.Checks = append(result.Checks, checkTool(ctx, env, "", "xz", true))
+	}
+	manager := deps.NewDepsManager(opts.Paths, nil, 1)
+	if selected, err := manager.Selected(version.Full(), flags); err == nil {
+		for _, dep := range selected {
+			if dep.Name == "openssl" && !manager.IsReady(version.Full(), dep) {
+				result.Checks = append(result.Checks, checkPerl(ctx, env))
+			}
+		}
+	}
 	if optionEnabled(flags, "intl", false) {
 		result.Checks = append(result.Checks, checkTool(ctx, env, "CXX", "c++", true))
 	}
@@ -173,6 +185,44 @@ func checkTool(ctx context.Context, env toolchain.Environment, key, fallback str
 			result.HelpText = "The selected compiler cannot link a program; check CC/CXX, PATH, linker and build flags."
 		}
 	}
+	return result
+}
+
+// opensslPerlModules are used to configure, build and install private OpenSSL.
+// Fedora, RHEL and openSUSE split them from the interpreter package.
+var opensslPerlModules = []string{
+	"Cwd", "Fcntl", "File::Basename", "File::Compare", "File::Copy", "File::Glob", "File::Path",
+	"File::Spec::Functions", "FindBin", "Getopt::Long", "Getopt::Std", "IPC::Cmd", "POSIX", "Pod::Html", "Pod::Man", "Pod::Usage",
+}
+
+func checkPerl(ctx context.Context, env toolchain.Environment) CheckResult {
+	result := checkTool(ctx, env, "", "perl", true)
+	if !result.Found {
+		return result
+	}
+	// perl --version starts with an empty line and a long sentence.
+	result.Version = ""
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	code := `for (@ARGV) { eval "require $_; 1" or print "$_ " } print "$^V"`
+	cmd, err := env.Command(probeCtx, "", "perl", append([]string{"-e", code, "--"}, opensslPerlModules...)...)
+	if err != nil {
+		result.Found, result.Problem = false, err.Error()
+		return result
+	}
+	output, err := cmd.Output()
+	fields := strings.Fields(string(output))
+	if err != nil || len(fields) == 0 {
+		result.Found, result.ProblemKind, result.Problem = false, "toolchain", "perl cannot run a script"
+		return result
+	}
+	missing := fields[:len(fields)-1]
+	if len(missing) > 0 {
+		result.Found, result.ProblemKind = false, "missing"
+		result.Problem = "modules required to build private OpenSSL are missing: " + strings.Join(missing, ", ")
+		return result
+	}
+	result.Version = fields[len(fields)-1]
 	return result
 }
 

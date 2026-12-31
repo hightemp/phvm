@@ -218,7 +218,9 @@ func getDarwinInstallHint(name string) string {
 func getPackageName(name, distro string) string {
 	debianPackages := map[string]string{
 		"make":       "build-essential",
+		"perl":       "perl",
 		"cc":         "build-essential",
+		"xz":         "xz-utils",
 		"c++":        "build-essential",
 		"autoconf":   "autoconf",
 		"bison":      "bison",
@@ -241,6 +243,8 @@ func getPackageName(name, distro string) string {
 
 	fedoraPackages := map[string]string{
 		"make":       "make",
+		"perl":       "perl-core",
+		"xz":         "xz",
 		"cc":         "gcc",
 		"c++":        "gcc-c++",
 		"autoconf":   "autoconf",
@@ -264,7 +268,9 @@ func getPackageName(name, distro string) string {
 
 	archPackages := map[string]string{
 		"make":       "base-devel",
+		"perl":       "perl",
 		"cc":         "base-devel",
+		"xz":         "xz",
 		"c++":        "base-devel",
 		"autoconf":   "autoconf",
 		"bison":      "bison",
@@ -286,7 +292,7 @@ func getPackageName(name, distro string) string {
 	}
 
 	susePackages := map[string]string{
-		"make": "make", "cc": "gcc", "c++": "gcc-c++", "autoconf": "autoconf", "bison": "bison", "re2c": "re2c",
+		"perl": "perl", "xz": "xz", "make": "make", "cc": "gcc", "c++": "gcc-c++", "autoconf": "autoconf", "bison": "bison", "re2c": "re2c",
 		"pkg-config": "pkg-config", "tar": "tar", "gpg": "gpg2", "curl": "curl", "openssl": "libopenssl-devel",
 		"libcurl": "libcurl-devel", "zlib": "zlib-devel", "libxml-2.0": "libxml2-devel", "readline": "readline-devel",
 		"bz2": "libbz2-devel", "bzip2": "libbz2-devel", "sqlite3": "sqlite3-devel", "oniguruma": "oniguruma-devel",
@@ -296,7 +302,7 @@ func getPackageName(name, distro string) string {
 	}
 
 	alpinePackages := map[string]string{
-		"make": "build-base", "cc": "build-base", "c++": "build-base", "autoconf": "autoconf", "bison": "bison", "re2c": "re2c",
+		"perl": "perl", "xz": "xz", "make": "build-base", "cc": "build-base", "c++": "build-base", "autoconf": "autoconf", "bison": "bison", "re2c": "re2c",
 		"pkg-config": "pkgconf", "tar": "tar", "gpg": "gnupg", "curl": "curl", "openssl": "openssl-dev",
 		"libcurl": "curl-dev", "zlib": "zlib-dev", "libxml-2.0": "libxml2-dev", "readline": "readline-dev",
 		"bz2": "bzip2-dev", "bzip2": "bzip2-dev", "sqlite3": "sqlite-dev", "oniguruma": "oniguruma-dev",
@@ -486,7 +492,7 @@ func FormatResultsWithPalette(result *DoctorResult, palette ui.Palette) string {
 
 	sb.WriteString("\n")
 	for _, check := range result.Checks {
-		if check.Problem != "" && check.ProblemKind != "version" && check.ProblemKind != "windows" {
+		if check.Problem != "" && check.ProblemKind != "version" && check.ProblemKind != "windows" && check.Name != "perl" {
 			sb.WriteString(paint(ui.Warning, "Check toolchain selection: PATH, CC, PKG_CONFIG, selected .pc files, CPPFLAGS/CFLAGS/LDFLAGS/LIBS. A Homebrew/system toolchain mix or stale /usr/local metadata can cause this; reinstalling packages alone may not fix it.") + "\n\n")
 			break
 		}

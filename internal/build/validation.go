@@ -144,7 +144,7 @@ func validatePHPInstallation(ctx context.Context, candidate, final, version stri
 		return nil, err
 	}
 	env = toolchain.Current("PHPRC="+filepath.Join(probeDir, "php.ini"), "PHP_INI_SCAN_DIR="+filepath.Join(probeDir, "conf.d"))
-	output, err = probePHP(ctx, env, php, "-c", filepath.Join(probeDir, "php.ini"), "-d", "extension_dir="+filepath.Join(candidate, extRel), "-d", "display_startup_errors=1", "-d", "display_errors=stderr", "-d", "log_errors=0", "-r", "echo PHP_VERSION;")
+	output, err = probePHP(ctx, env, php, "-c", filepath.Join(probeDir, "php.ini"), "-d", "extension_dir="+core.QuoteIniPath(filepath.Join(candidate, extRel)), "-d", "display_startup_errors=1", "-d", "display_errors=stderr", "-d", "log_errors=0", "-r", "echo PHP_VERSION;")
 	if err != nil {
 		return nil, err
 	}

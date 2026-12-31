@@ -190,8 +190,15 @@ func (b *Builder) build(ctx context.Context, opts BuildOptions) error {
 	if err := b.postInstall(ctx, version, tx.candidate); err != nil {
 		return fmt.Errorf("post-install: %w", err)
 	}
+	opcache, err := findOPcache(ctx, tx.candidate, installDir, version)
+	if err != nil {
+		return err
+	}
 	if err := tx.preservePrevious(); err != nil {
 		return fmt.Errorf("preserve previous installation: %w", err)
+	}
+	if err := enableOPcache(tx.candidate, opcache); err != nil {
+		return fmt.Errorf("enable OPcache: %w", err)
 	}
 	metadata, err := b.candidateMetadata(opts, time.Since(startTime), tx.previousMetadata)
 	if err != nil {
@@ -259,6 +266,10 @@ func (b *Builder) buildUnix(ctx context.Context, opts BuildOptions, installDir, 
 	// Extract source
 	if err := b.extract(ctx, opts.TarballPath, sourceDir); err != nil {
 		return fmt.Errorf("extract source: %w", err)
+	}
+
+	if err := patchSource(sourceDir, version); err != nil {
+		return fmt.Errorf("patch source: %w", err)
 	}
 
 	// Create build directory
@@ -440,7 +451,12 @@ func (b *Builder) Environment(version string) toolchain.Environment {
 			overrides = append(overrides, arg)
 		}
 	}
-	return toolchain.Current(overrides...)
+	env := toolchain.Current(overrides...)
+	var major, minor int
+	if _, err := fmt.Sscanf(version, "%d.%d", &major, &minor); err == nil && major*10+minor <= 80 {
+		env = toolchain.Current(append(overrides, env.LegacyC()...)...)
+	}
+	return env
 }
 
 // configure runs ./configure with the appropriate flags.

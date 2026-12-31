@@ -220,7 +220,8 @@ leaves the previous current version intact.
 ### Extensions
 
 On all three platforms, `phvm ext list` shows built-in and loadable modules.
-Use `ext enable` and `ext disable` for modules with their own loading ini file.
+Use `ext enable` and `ext disable` for modules with their own loading ini file. `ext enable`
+also accepts a library from the extension directory that has no ini file yet.
 On Windows this includes DLLs built with PHP, such as OpenSSL and intl.
 `ext install` builds PECL packages with `phpize`, `configure` and `make` on
 Unix, and with the PHP SDK, MSVC and `nmake` on Windows. A Windows build needs
@@ -440,7 +441,7 @@ cleared cache parts so waiting commands continue to use the same lock.
 |-----------|----------------------------------|
 | PHP source | Required SHA256 from release metadata; configured GPG verification uses the PHP keyring |
 | Private OpenSSL/curl | Required SHA256 pinned in phvm's dependency catalog |
-| PECL by default | HTTPS channel metadata, exact package/version, archive size, separately fetched file checksums and safe archive structure |
+| PECL by default | HTTPS channel metadata, exact package/version, archive size, separately fetched file checksums and safe archive structure; phvm warns if the package publishes no checksums |
 | PECL with `--sha256` | Required user-pinned archive digest and package/version/structure validation; exact cached releases can be used without channel metadata |
 | phvm release binary | Required SHA256 from the selected GitHub release's `checksums.txt` |
 
@@ -791,8 +792,9 @@ PHP signatures use a fresh keyring from
 `https://www.php.net/distributions/php-keyring.gpg`, independently of the source
 mirror, in an isolated GPG home. Personal keys and configuration are not used.
 With `verify.gpg_fallback_sha256 = true`, an unavailable GPG tool, missing
-signature, or unavailable keyring can fall back to successful SHA256 verification.
-An invalid signature always stops installation. Set the fallback option to
+signature, unavailable keyring, or a release signed with a key that the PHP keyring
+no longer contains (PHP 7.0, 5.6 and older) can fall back to successful SHA256
+verification. phvm prints a warning in these cases. An invalid signature always stops installation. Set the fallback option to
 `false` to require GPG; setting `verify.gpg = false` explicitly disables it.
 Installation metadata records the actual verification result, skip reason and
 signing fingerprint.

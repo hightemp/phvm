@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"unicode"
+	"unicode/utf16"
 )
 
 // Shell represents a shell type.
@@ -58,9 +60,26 @@ func quoteFish(value string) string {
 	return "'" + strings.ReplaceAll(escaped, "'", "\\'") + "'"
 }
 
+// quotePowerShell returns an ASCII expression: Windows PowerShell decodes output
+// of native commands with the console code page and would corrupt other text.
 func quotePowerShell(value string) string {
-	quotes := strings.NewReplacer("'", "''", "‘", "‘‘", "’", "’’")
-	return "'" + quotes.Replace(value) + "'"
+	if strings.ContainsFunc(value, func(r rune) bool { return r > unicode.MaxASCII }) {
+		var out strings.Builder
+		for _, unit := range utf16.Encode([]rune(value)) {
+			switch {
+			case unit > unicode.MaxASCII:
+				fmt.Fprintf(&out, `\u%04x`, unit)
+			case unit == '\\':
+				out.WriteString(`\\`)
+			case unit == '\'':
+				out.WriteString("''")
+			default:
+				out.WriteByte(byte(unit))
+			}
+		}
+		return "[regex]::Unescape('" + out.String() + "')"
+	}
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }
 
 func posixInit(sh Shell, root string, override bool) string {

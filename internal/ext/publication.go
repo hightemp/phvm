@@ -177,7 +177,7 @@ func probeModules(ctx context.Context, php string, args ...string) (map[string]b
 // and the scan directory; unrelated settings and the previous candidate loader
 // cannot make a broken new binary appear loaded.
 func validationArgs(i *inventory, module, artifact, extDir string) ([]string, error) {
-	args := []string{"-n", "-d", "extension_dir=" + extDir, "-d", "display_startup_errors=1", "-d", "display_errors=stderr", "-d", "log_errors=0"}
+	args := []string{"-n", "-d", "extension_dir=" + core.QuoteIniPath(extDir), "-d", "display_startup_errors=1", "-d", "display_errors=stderr", "-d", "log_errors=0"}
 	appendLoaders := func(data []byte) {
 		for _, f := range loadingDirectives(data) {
 			if f.module == module {
@@ -187,14 +187,14 @@ func validationArgs(i *inventory, module, artifact, extDir string) ([]string, er
 			if f.zend {
 				key = "zend_extension="
 			}
-			args = append(args, "-d", key+f.binary)
+			args = append(args, "-d", key+core.QuoteIniPath(f.binary))
 		}
 	}
-	ini := filepath.Join("etc", "php.ini")
-	if err := regularPath(i.root, ini); err != nil {
+	phpIni := filepath.Join("etc", "php.ini")
+	if err := regularPath(i.root, phpIni); err != nil {
 		return nil, err
 	}
-	data, err := i.root.ReadFile(ini)
+	data, err := i.root.ReadFile(phpIni)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
@@ -224,7 +224,7 @@ func validationArgs(i *inventory, module, artifact, extDir string) ([]string, er
 	if isZendExtension(module) {
 		key = "zend_extension="
 	}
-	return append(args, "-d", key+artifact, "-m"), nil
+	return append(args, "-d", key+core.QuoteIniPath(artifact), "-m"), nil
 }
 
 type configurationRecord struct {
@@ -352,18 +352,14 @@ func publishExtension(ctx context.Context, paths *core.Paths, phpVersion, pkg, m
 			}
 		}
 	}
-	directive := "extension"
-	if isZendExtension(module) {
-		directive = "zend_extension"
-	}
 	absoluteBinary, err := filepath.Abs(filepath.Join(paths.VersionDir(i.version), binary))
 	if err != nil {
 		return err
 	}
-	if strings.ContainsAny(absoluteBinary, "\r\n\"") {
-		return fmt.Errorf("extension binary path cannot be represented in ini")
+	content, err := loadingIni(pkg, module, absoluteBinary)
+	if err != nil {
+		return err
 	}
-	content := []byte(fmt.Sprintf("; Extension %s\n%s=\"%s\"\n", pkg, directive, filepath.ToSlash(absoluteBinary)))
 	i.metadata.AddExtension(pkg, version, true)
 	entry := i.metadata.Extensions[pkg]
 	entry.Module, entry.Binary, entry.IniFile = module, binary, iniName

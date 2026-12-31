@@ -170,6 +170,13 @@ func copyPreviousFiles(previous, candidate *os.Root, path string) error {
 			}
 			continue
 		}
+		// make install links bin/phar to phar.phar. Configuration stays regular.
+		if info.Mode()&os.ModeSymlink != 0 && !strings.HasPrefix(name, "etc"+string(filepath.Separator)) {
+			if err := copyPreviousLink(previous, candidate, name); err != nil {
+				return err
+			}
+			continue
+		}
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("previous installation contains a nonregular file: %s", name)
 		}
@@ -195,6 +202,22 @@ func copyPreviousFiles(previous, candidate *os.Root, path string) error {
 		}
 	}
 	return nil
+}
+
+// copyPreviousLink keeps a relative link inside the installation unless the new
+// build already provides that name.
+func copyPreviousLink(previous, candidate *os.Root, name string) error {
+	target, err := previous.Readlink(name)
+	if err != nil {
+		return err
+	}
+	if !fsutil.IsLocalLink(name, target) {
+		return fmt.Errorf("previous installation contains a link outside its directory: %s", name)
+	}
+	if _, err := candidate.Lstat(name); err == nil || !os.IsNotExist(err) {
+		return err
+	}
+	return candidate.Symlink(target, name)
 }
 
 func (b *Builder) candidateMetadata(opts BuildOptions, duration time.Duration, previous *core.Metadata) (*core.Metadata, error) {
@@ -262,9 +285,11 @@ func (tx *phpTransaction) publish(ctx context.Context, validate func() error) er
 		return err
 	}
 	rollback := func(cause error) error {
-		if err := tx.root.RemoveAll(tx.journal.Version); err != nil {
+		// Restore the previous version before the slow, interruptible removal,
+		// which happens when the transaction is closed.
+		if err := tx.root.Rename(tx.journal.Version, filepath.Join(tx.name, "failed")); err != nil {
 			tx.keep = true
-			return errors.Join(cause, fmt.Errorf("remove failed candidate: %w", err))
+			return errors.Join(cause, fmt.Errorf("withdraw failed candidate: %w", err))
 		}
 		if tx.journal.HadPrevious {
 			if err := tx.root.Rename(backup, tx.journal.Version); err != nil {

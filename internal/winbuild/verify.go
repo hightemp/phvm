@@ -55,7 +55,7 @@ func sourceOptions(source string, patterns ...string) (map[string]string, error)
 // checkOptions rejects switches unknown to this php-src release. Branches
 // before 7.3 ignore them without any message.
 func checkOptions(source string, flags []string) error {
-	options, err := sourceOptions(source, "ext/*/config*.w32", "sapi/*/config*.w32", "win32/build/config.w32")
+	options, err := sourceOptions(source, "ext/*/config*.w32", "sapi/*/config*.w32", "win32/build/config.w32", "win32/build/confutils.js")
 	if err != nil {
 		return err
 	}

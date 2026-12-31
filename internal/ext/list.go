@@ -70,7 +70,7 @@ func Enable(paths *core.Paths, phpVersion, extName string) error {
 
 // EnableContext changes exact extension state after acquiring the state lock.
 func EnableContext(ctx context.Context, paths *core.Paths, phpVersion, extName string) error {
-	return paths.WithStateLock(ctx, func(context.Context) error { return setEnabled(paths, phpVersion, extName, true) })
+	return paths.WithStateLock(ctx, func(context.Context) error { return enableExact(ctx, paths, phpVersion, extName) })
 }
 
 // Disable disables the exact extension's loading file.

@@ -60,7 +60,7 @@ func TestREADMEConfigurationExample(t *testing.T) {
 	if err != nil {
 		t.Fatalf("README configuration cannot be loaded: %v", err)
 	}
-	if cfg.General.DefaultProfile != "common" || cfg.General.ParallelJobs != 4 || !cfg.Verify.SHA256 || !cfg.Verify.GPG || len(cfg.Build.DefaultFlags) != 1 || cfg.Build.DefaultFlags[0] != "--with-pear" {
+	if cfg.General.DefaultProfile != "common" || cfg.General.ParallelJobs != 4 || !cfg.Verify.SHA256 || !cfg.Verify.GPG || len(cfg.Build.DefaultFlags) != 1 || cfg.Build.DefaultFlags[0] != "--enable-cgi" {
 		t.Errorf("README settings were not applied: %+v", cfg)
 	}
 	if !strings.Contains(section, "config/phvm.toml") || strings.Contains(section, "Create `~/.phvm/config/config.toml`") {

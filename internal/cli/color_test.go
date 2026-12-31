@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -20,7 +22,14 @@ func TestDoctorColorModeAddsAccentsWithoutChangingReport(t *testing.T) {
 	withoutConfigEnv(t)
 	t.Setenv("NO_COLOR", "")
 	bin := buildTestCLI(t)
-	fakeBuildTools(t)
+	dir := fakeBuildTools(t)
+	// This test compares the all-passing report, including optional tools.
+	// A runner without re2c or bison would otherwise print a warning summary.
+	for _, tool := range []string{"make", "tar", "bison", "re2c", "curl"} {
+		if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\necho 'fixture 1.0'\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	p := core.NewPaths(t.TempDir())
 	run := func(mode string) string {
 		t.Helper()

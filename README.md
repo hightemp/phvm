@@ -673,7 +673,7 @@ signatures always fail when GPG is enabled, including with fallback enabled.
 
 ### Prerequisites
 
-- Go 1.27.1 or later (the required version is declared in `go.mod`)
+- Go 1.27.5 or later (the required version is declared in `go.mod`)
 - Git
 
 ### Build

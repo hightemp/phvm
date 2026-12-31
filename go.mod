@@ -1,6 +1,6 @@
 module github.com/hightemp/phvm
 
-go 1.27.1
+go 1.27.5
 
 require (
 	github.com/Masterminds/semver/v3 v3.2.1

@@ -36,6 +36,10 @@ WSL does not run in native Windows and the reverse. Linux builds are checked on
 x86_64. macOS support is covered by unit tests and an archive smoke test, not by
 complete PHP builds.
 
+Releases contain phvm for x86_64 and arm64 on Linux and macOS, and for x86_64 on
+Windows. On Windows 11 on ARM, `install.ps1` installs the x86_64 program, which Windows
+runs by emulation. PHP builds on that system have not been tested.
+
 ## Quick Start
 
 ### Installation
@@ -66,6 +70,18 @@ cannot do this, so install curl first on Alpine: `apk add curl bash`.
 Files go to `PHVM_DIR`, or to `$XDG_DATA_HOME/phvm` when that variable holds an
 absolute path, or to `~/.phvm`. An existing `~/.phvm` stays in use until
 `$XDG_DATA_HOME/phvm` appears. The phvm command follows the same rule.
+
+**Linux packages:** each [release](https://github.com/hightemp/phvm/releases/latest) also
+has `.deb` and `.rpm` files. They contain only `/usr/local/bin/phvm`, without build
+dependencies or shell setup. Download the file for your architecture and install it:
+
+```bash
+sudo apt-get install ./phvm_*_linux_amd64.deb   # Debian, Ubuntu
+sudo dnf install ./phvm_*_linux_amd64.rpm       # Fedora, RHEL
+```
+
+Then use `phvm` instead of `~/.phvm/bin/phvm` in the shell setup line below. PHP versions
+still go to the directory described above.
 
 ### Shell Setup
 
@@ -887,7 +903,7 @@ This runs version/source checks, dependency verification, vet, lint, race tests,
 govulncheck, the gosec baseline, installer/release/checker regressions,
 required deterministic lifecycle scenarios,
 actionlint, GoReleaser schema validation, and snapshot packaging. The snapshot
-uses `VERSION` even before its tag exists. All six archives must match installer
+uses `VERSION` even before its tag exists. All five archives must match installer
 filenames, SHA256, executable format/architecture and embedded Go version flags;
 the host binary is extracted and its `version` command executed. Checks also
 require LICENSE/README and reject links, duplicates and unsafe archive paths.
@@ -991,6 +1007,9 @@ run the first command for your platform. For `full`, run both commands.
 Check the result with `phvm doctor --php 8.3 --profile common` or
 `phvm doctor --php 8.3 --profile full`. Adjust the version and flags to match
 your build.
+
+PHP 8.0 and older also need Perl when phvm builds the private OpenSSL, as in
+`common` and `full`. Install `perl-core` on Fedora/RHEL and `perl` on other Linux systems.
 
 ### Preparing build dependencies
 

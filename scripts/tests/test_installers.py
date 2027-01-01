@@ -2,7 +2,6 @@ import hashlib
 import io
 import os
 from pathlib import Path
-import platform
 import shutil
 import subprocess
 import tarfile
@@ -25,8 +24,7 @@ class InstallerIntegrityTests(unittest.TestCase):
             binary.parent.mkdir(parents=True)
             binary.write_bytes(b"previous binary")
             binary.chmod(0o755)
-            architecture = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "amd64"
-            asset = f"phvm_1.2.3_windows_{architecture}.zip" if powershell else "phvm_1.2.3_linux_amd64.tar.gz"
+            asset = "phvm_1.2.3_windows_amd64.zip" if powershell else "phvm_1.2.3_linux_amd64.tar.gz"
             archive = root / asset
             if powershell:
                 with zipfile.ZipFile(archive, "w") as out:
@@ -219,6 +217,16 @@ case $url in *checksums.txt) cp '{root}/sums' "$out";; *) cp '{fixture}' "$out";
         if not shutil.which("pwsh"): self.skipTest("PowerShell is unavailable; native CI runs this fixture")
         for case in ["valid", "bad hash", "invalid hash", "missing entry", "invalid filename", "duplicate checksum", "failed checksum download", "truncated", "duplicate binary", "https redirect", "http redirect", "redirect loop"]:
             with self.subTest(case=case): self.check_installer(True, case)
+
+    def test_powershell_installer_uses_x64_on_arm(self):
+        if not shutil.which("pwsh"): self.skipTest("PowerShell is unavailable; native CI runs this fixture")
+        script = str(REPO / "scripts/install.ps1").replace("'", "''")
+        for arch in ("X64", "Arm64"):
+            with self.subTest(arch=arch):
+                command = f"$ErrorActionPreference = 'Stop'; . '{script}'; 'platform=' + (Get-Platform '{arch}')"
+                result = subprocess.run([shutil.which("pwsh"), "-NoProfile", "-Command", command], capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("platform=windows_amd64", result.stdout.splitlines())
 
     def test_wget_fallback_without_curl(self):
         if os.name == "nt": self.skipTest("Bash fixture runs on Unix")

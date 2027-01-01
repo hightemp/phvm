@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 import zipfile
 
-TARGETS = [(system, arch) for system in ("linux", "darwin", "windows") for arch in ("amd64", "arm64")]
+TARGETS = [(system, arch) for system in ("linux", "darwin") for arch in ("amd64", "arm64")] + [("windows", "amd64")]
 VERSION_SYMBOL = "github.com/hightemp/phvm/internal/cli.Version="
 
 
@@ -98,6 +98,7 @@ def inspect_go_binary(file, target, version):
 def check_archives(dist, version, targets=TARGETS):
     if not re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", version): raise ValueError("invalid release version")
     checksums = read_checksums(dist)
+    if any(re.search(r"_windows_arm64\.", name) for name in checksums): raise ValueError("unexpected windows/arm64 archive")
     for target in targets:
         system, arch = target
         binary = "phvm.exe" if system == "windows" else "phvm"

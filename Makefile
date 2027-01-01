@@ -180,7 +180,7 @@ help:
 	@echo "  test-installers Test release archive verification and installer publication"
 	@echo "  test-coverage  Run tests with coverage report"
 	@echo "  release        Commit all changes and push the VERSION tag to origin"
-	@echo "  release-check  Validate source, security, workflows and six release archives without publishing"
+	@echo "  release-check  Validate source, security, workflows and five release archives without publishing"
 	@echo "  release-package-check Build and smoke-test GoReleaser snapshot artifacts"
 	@echo "  test-checks    Test archive and source security gates"
 	@echo "  test-scenarios Run required fixture lifecycle scenarios and write evidence JSON"

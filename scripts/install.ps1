@@ -34,11 +34,14 @@ function Write-Success($msg) {
     Write-Host $msg
 }
 
-function Get-Platform {
-    $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+function Get-Platform($arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
     switch ($arch) {
         "X64"   { return "windows_amd64" }
-        "Arm64" { return "windows_arm64" }
+        "Arm64" {
+            # Native PHP builds need the x64 program.
+            Write-Warn "Installing the x64 phvm. Windows 11 runs it by emulation, Windows 10 on ARM cannot."
+            return "windows_amd64"
+        }
         default { Write-Err "Unsupported architecture: $arch" }
     }
 }

@@ -4,14 +4,14 @@ This document provides guidelines for AI agents working on the phvm (PHP Version
 
 ## Project Overview
 
-phvm is a cross-platform PHP version manager written in Go 1.27.1. The required Go version is declared in `go.mod` and used by CI and release builds. It installs PHP from source, manages multiple versions via symlinks, and handles extensions and php.ini configuration. The CLI is built with [cobra](https://github.com/spf13/cobra).
+phvm is a cross-platform PHP version manager written in Go 1.27.5. The required Go version is declared in `go.mod` and used by CI and release builds. It installs PHP from source, manages multiple versions via symlinks (directory junctions on Windows), and handles extensions and php.ini configuration. The CLI is built with [cobra](https://github.com/spf13/cobra).
 
 ## Build & Development Commands
 
 ```bash
 # Build
 make build                    # Build the binary
-make release-package-check    # Build and check six release archives without publishing
+make release-package-check    # Build and check five release archives without publishing
 make release-check            # Preflight, snapshot packaging and artifact smoke; no commit/tag/push
 
 # Run without building
@@ -149,15 +149,17 @@ func doSomething() error {
 }
 ```
 
-**CLI error handling pattern:**
+**CLI error handling pattern:** commands use `RunE` and return errors. Only
+`cmd/phvm/main.go` prints the error and calls `os.Exit`, so that the state lock is
+released and cleanup runs first.
 ```go
-func runCommand(cmd *cobra.Command, args []string) {
-    if err := doWork(); err != nil {
-        log.Error("Failed to do work: %v", err)
-        os.Exit(1)
+RunE: func(cmd *cobra.Command, args []string) error {
+    if err := doWork(cmd.Context()); err != nil {
+        return fmt.Errorf("do work: %w", err)
     }
     log.Success("Work completed")
-}
+    return nil
+},
 ```
 
 ### Comments & Documentation
@@ -230,10 +232,19 @@ phvm/
 │   ├── ext/                  # Extension installation
 │   ├── shell/                # Shell init scripts
 │   ├── composer/             # Composer installation
+│   ├── configure/            # Configure argument parsing, merging, validation
+│   ├── deps/                 # Private OpenSSL and curl for old PHP
 │   ├── doctor/               # Dependency checking
+│   ├── process/              # Cancellable subprocesses
+│   ├── redact/               # Removal of credentials from output and errors
+│   ├── resources/            # Job count and disk space estimates
+│   ├── scenario/             # Lifecycle integration tests
 │   ├── toolchain/            # Shared build environment and command parsing
+│   ├── ui/                   # Terminal colors
+│   ├── winbuild/             # Native Windows PHP toolchain and builds
 │   └── log/                  # Structured logging
-├── scripts/                  # Install scripts (bash, PowerShell)
+├── docs/                     # Scenario matrix, release notes, dev/TASKS.md
+├── scripts/                  # Installers, release and check scripts, their tests
 ├── Makefile                  # Build automation
 ├── .golangci.yml             # Linter configuration
 └── .goreleaser.yml           # Release configuration
@@ -248,6 +259,8 @@ Key dependencies (see `go.mod`):
 - `github.com/hashicorp/go-retryablehttp` - HTTP client with retries
 - `github.com/pelletier/go-toml/v2` - TOML config parsing
 - `github.com/schollz/progressbar/v3` - Progress bars
+- `github.com/mattn/go-isatty` - Terminal detection
+- `golang.org/x/sys` - Platform system calls
 
 ## Common Patterns
 
@@ -270,6 +283,8 @@ type ClientOptions struct {
     UserAgent string
     Timeout   time.Duration
     Retries   int
+    Mirror    string
+    Transport http.RoundTripper
 }
 
 func DefaultClientOptions() ClientOptions { ... }

@@ -18,6 +18,10 @@ builds:
     goarch:
       - amd64
       - arm64
+    ignore:
+      # Native PHP builds need the x64 program, which Windows 11 on ARM emulates.
+      - goos: windows
+        goarch: arm64
     ldflags:
       - -s -w
       - -X github.com/hightemp/phvm/internal/cli.Version={{.Version}}

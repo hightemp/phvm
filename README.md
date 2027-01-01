@@ -17,7 +17,24 @@ A fast, cross-platform PHP version manager inspired by [nvm](https://github.com/
 - **Manage php.ini** settings with profiles (development, production)
 - **Manage extensions** on Linux, macOS and Windows. Build PECL packages from source.
 - **Shell integration** for bash, zsh, fish, and PowerShell
-- **Cross-platform** support for Linux, macOS, and Windows
+- **Cross-platform** support for Linux, macOS, and Windows. See [Platform support](#platform-support) for the limits of each system.
+
+## Platform support
+
+| Operation | Linux, macOS, WSL | Native Windows |
+|-----------|-------------------|----------------|
+| CLI and shell integration | bash, zsh, fish | Windows PowerShell 5.1 and PowerShell 7. In cmd, add `current\bin` to `PATH` yourself |
+| Install PHP | 5.6 through 8.6, `configure` and `make` | 7.0 through 8.6, x64 NTS CLI, MSVC and `nmake`. Needs Visual Studio Build Tools, which `--install-deps` installs |
+| Switch versions | Symlink | Directory junction, no administrator rights |
+| `php.ini`, `conf.d`, ini profiles | Yes | Yes. A PHP copied by hand needs `PHPRC` and `PHP_INI_SCAN_DIR`; `phvm use` shows the values |
+| Composer | Yes | Yes, through `composer.bat` |
+| PECL extensions | Packages with `config.m4` | Packages with `config.w32`. Libraries outside the PHP dependency set, such as ImageMagick, are not provided |
+| FPM, pcntl, System V IPC | Yes, if enabled in configure | Not available in PHP for Windows |
+
+WSL is a Linux system: use `install.sh` and the Linux packages there. PHP built in
+WSL does not run in native Windows and the reverse. Linux builds are checked on
+x86_64. macOS support is covered by unit tests and an archive smoke test, not by
+complete PHP builds.
 
 ## Quick Start
 
@@ -41,13 +58,18 @@ Both installers download `checksums.txt` from the selected GitHub release and
 require exactly one valid SHA256 entry for the archive. Verification happens
 before extraction; only a regular binary is staged and published. Missing or
 ambiguous checksums, changed bytes and invalid archives preserve the active
-binary. Linux/macOS requires curl or wget and one of sha256sum, shasum or openssl.
+binary. Linux/macOS requires curl or GNU wget and one of sha256sum, shasum or openssl.
 Curl is preferred; wget handles a bounded redirect chain explicitly, checking
-that each destination uses HTTPS before making the next request.
+that each destination uses HTTPS before making the next request. BusyBox wget
+cannot do this, so install curl first on Alpine: `apk add curl bash`.
+
+Files go to `PHVM_DIR`, or to `$XDG_DATA_HOME/phvm` when that variable holds an
+absolute path, or to `~/.phvm`. An existing `~/.phvm` stays in use until
+`$XDG_DATA_HOME/phvm` appears. The phvm command follows the same rule.
 
 ### Shell Setup
 
-Add to your shell profile:
+Add to your shell profile the line printed by the installer. For the default directory it is equivalent to:
 
 **Bash (~/.bashrc):**
 ```bash
@@ -77,7 +99,7 @@ environment contains another value. For example:
 eval "$(phvm --phvm-dir '/path/with spaces' init bash)"
 ```
 
-Reloading the script does not duplicate its `PATH` entries. Paths are quoted
+Reloading the script moves its `PATH` entries to the front without duplicates. Paths are quoted
 for the selected shell. Completions come from the CLI command tree; `use` and
 `uninstall` suggest installed versions, while `use` also suggests local aliases.
 `install` suggests `latest` and `stable`; enter a numeric branch or release
@@ -123,12 +145,12 @@ phvm current
 |---------|-------------|
 | `phvm install <version>` | Install PHP from source. Accepts `X.Y.Z`, a branch, `latest` or `stable` |
 | `phvm install <version> --install-deps` | Install missing build dependencies, recheck, then build PHP |
-| `phvm uninstall <version>` | Remove an installed version |
+| `phvm uninstall <version>` | Remove an installed or damaged version; the current one needs `--force` |
 | `phvm use [version-or-alias]` | Switch to an explicit or project-selected installed version |
 | `phvm current` | Show active version |
 | `phvm which [binary]` | Print the absolute path to an executable in the current PHP installation (default `php`) |
-| `phvm ls` | List installed versions |
-| `phvm ls-remote` | List every `X.Y.Z` release grouped by branch |
+| `phvm ls` | List installed versions, including damaged ones |
+| `phvm ls-remote` | List `X.Y.Z` releases grouped by branch. Releases without a published SHA256 are omitted, because phvm cannot verify them |
 | `phvm ls-remote <version>` | List releases of a major version or branch, one per line |
 | `phvm ls-remote --all` | List every release, one per line. `--limit N` keeps the newest N per branch |
 
@@ -159,8 +181,17 @@ using that lock see the completed state; programs accessing PHP paths directly
 can observe the short interval between renames. The journal supports process
 interruption recovery and does not promise durability after sudden power loss.
 Legacy installations without a publication marker remain supported. New ready
-installations require their metadata and SDK files; incomplete or corrupt
-publication records are excluded from `ls`.
+installations require their metadata and SDK files. Incomplete or corrupt
+installations cannot be selected. `ls` marks them as `damaged`; rebuild one with
+`phvm install <version> --force` or remove it with `phvm uninstall <version>`.
+
+A rebuild with other options removes programs and modules that only the previous
+build had, together with their loading ini files. An ini file that you edited is
+kept with the `.old` suffix, which PHP does not read.
+
+The first installed version becomes current. Later installations never change an
+existing selection. `uninstall` refuses to remove the current version without
+`--force`.
 
 ### Aliases
 
@@ -215,7 +246,8 @@ when changing directories; run `phvm use` in the project when needed.
 The `--php` flags for Composer and extensions use the same installed-version
 resolver. They select the target for that operation and do not switch `current`.
 When `--php` is omitted, the current installed version is used. A failed `use`
-leaves the previous current version intact.
+leaves the previous current version intact. Before switching, `use` starts the
+selected PHP. A program that does not run or reports another version is refused.
 
 ### Extensions
 
@@ -229,9 +261,25 @@ a package with `config.w32`. Libraries outside the PHP dependency set, such as
 ImageMagick, are not downloaded, and such packages fail with an error.
 The compiler output is saved to `logs/ext-<name>-<php version>.log`.
 
+Without `--version`, phvm selects the newest stable release whose `package.xml`
+declares support for the target PHP. For PHP 7.4 that is xdebug 3.1.6 rather than
+the latest one. If even the newest release does not support this PHP yet, the
+command stops and names the supported range. An explicit `--version` only warns.
+
+Reinstalling an extension keeps your settings in its ini file. Headers that a
+package offers to other extensions are installed too, so dependent packages find
+them. An extension loads after the ones it uses:
+
+```bash
+phvm ext install igbinary
+phvm ext install redis --configure-flag=--enable-redis-igbinary
+```
+
 | Command | Description |
 |---------|-------------|
-| `phvm ext install <name>` | Build and install a PECL extension |
+| `phvm ext list-remote [--search <text>]` | List or search PECL packages |
+| `phvm ext install <name>` | Build and install the newest compatible PECL release |
+| `phvm ext install <name> --version X.Y.Z` | Install an exact release, even if it does not declare support for this PHP |
 | `phvm ext uninstall <name>` | Remove exact configuration, metadata and verified owned library |
 | `phvm ext enable <name>` | Enable extension |
 | `phvm ext disable <name>` | Disable extension |
@@ -253,9 +301,10 @@ phvm ext enable redis --php prod
 
 `ext list` joins metadata, ini directives, extension-directory files and PHP's
 loaded modules. A separate [PHP `-n -m` query](https://www.php.net/manual/en/features.commandline.options.php)
-identifies built-in modules. The output distinguishes `builtin`, `enabled`,
+identifies built-in modules. The query uses the
+configuration of the selected PHP and ignores `PHPRC` of the shell. The output distinguishes `builtin`, `enabled`,
 `disabled`, `missing` (no available binary) and `broken` (for example an enabled
-directive whose module is not loaded). Loaded state and configured enabled
+directive whose module is not loaded, with the reason given by PHP). Loaded state and configured enabled
 state are tracked separately. External library directories are inspected read-only.
 
 Missing exact identities return an error and a nonzero CLI status. Multiple
@@ -302,8 +351,11 @@ does not have a transaction guarantee.
 | `phvm doctor --php 8.5.11 --profile common` | Check a specific PHP version and profile, even before installation |
 | `phvm composer install [--php <version-or-alias>] [--version X.Y.Z]` | Install the newest compatible or an exact Composer release for one PHP |
 | `phvm composer update [--php <version-or-alias>]` | Verify and atomically update Composer for one PHP |
+| `phvm composer enable`, `phvm composer disable` | Create or remove the Composer launcher of one PHP |
+| `phvm cache show` | Show cache directories |
 | `phvm cache clear` | Clear all caches by default or with `--all`. Use one or more of `--downloads`, `--sources` and `--build` to select specific caches. Installed Composer is preserved. |
-| `phvm init <shell>` | Print shell init script |
+| `phvm init <shell>` | Print shell init script, including completion |
+| `phvm version` | Print the phvm version |
 
 ## CLI automation
 
@@ -334,11 +386,12 @@ NO_COLOR=1 phvm doctor
 | Exit code | Meaning |
 |-----------|---------|
 | `0` | Command completed successfully |
-| `1` | Invalid arguments or a configuration, filesystem, network, build or editor error |
+| `1` | Invalid arguments, an unknown command or subcommand, or a configuration, filesystem, network, build or editor error |
 | `130` | Interrupted with Ctrl+C / SIGINT |
 | `143` | Terminated with SIGTERM on Unix |
 
-`current` checks that its PHP binary exists and is executable on Unix. `which`
+`current` checks that its PHP binary exists and is executable on Unix, or is a
+Windows program. `which`
 accepts one filename in the selected installation's `bin` directory, checks that
 it is a regular executable, and prints its absolute path. Missing binaries,
 unsafe paths and corrupt current/alias storage return errors.
@@ -425,8 +478,9 @@ literally, including spaces, quotes, dollar signs and backticks.
 Commands using managed PHP state wait for other operations in the same phvm
 directory. This coordinates installation, removal, extension metadata changes,
 Composer publication and cache cleanup. Long builds also hold this lock; Ctrl+C
-cancels a command waiting for it. Version/help/config output, remote listings
-and doctor do not wait for the state lock.
+cancels a command waiting for it. A waiting command says so. Version, help,
+completion, `config`, `cache show`, remote listings and doctor do not wait for
+the state lock.
 
 Downloads use unique temporary files and serialize writers and cleanup for each
 cache directory. A waiting download rechecks the cache after acquiring the lock.
@@ -550,11 +604,14 @@ phvm ini profile use project --backup-keep 3
 
 Saved profiles are **snapshots of `php.ini` and the entire `conf.d` directory**.
 Saving the same name replaces its previous contents, including removed files.
-Applying a snapshot removes configuration files absent from it. Other files in
+Applying a snapshot removes configuration files absent from it. Paths into the
+PHP version where a snapshot was saved are replaced with paths of the current
+version. If that version lacks an enabled extension, the command names it and
+changes nothing. Other files in
 the PHP `etc` directory, such as FPM configuration, remain unchanged. Enabled
 and disabled counterparts cannot coexist in a valid profile.
 
-Built-in development/production profiles change only `php.ini`. Saving your own
+Built-in development/production profiles change only `php.ini` and keep its `extension_dir`. Saving your own
 snapshot under either name deliberately replaces that default. Legacy profiles
 without `profile.json` use snapshot semantics when they contain `conf.d`, and
 php.ini-only semantics otherwise. New snapshots record their mode explicitly.
@@ -590,6 +647,7 @@ validates file structure; PHP startup validation runs when applying the profile.
 ├── current -> versions/php/8.3.15  # Active version symlink
 ├── alias/
 │   └── default            # Alias files
+├── deps/                   # Private OpenSSL and curl for PHP 8.0 and older
 ├── cache/
 │   └── downloads/         # Downloaded tarballs
 ├── tools/
@@ -648,8 +706,8 @@ nested schema above. There is no silent fallback for a broken configuration.
 | `general.color` | `--color`, `--no-color[=false]` | Boolean controlling automatic colors. Both `--color=always` and `--color=never` override this setting. |
 | `remote.mirror` | `--mirror` | Absolute HTTP(S) base URL without query/fragment; PHP API and source downloads |
 | `remote.user_agent` | `--user-agent` | Nonempty, single-line HTTP User-Agent |
-| `remote.timeout` | `--timeout` | Integer seconds, 1–86400, for each HTTP attempt |
-| `remote.retries` | `--retries` | Integer, 0–10; retries after the initial HTTP attempt |
+| `remote.timeout` | `--timeout` | Integer seconds, 1–86400, without any data from the server. A slow download may take longer |
+| `remote.retries` | `--retries` | Integer, 0–10; retries after the initial HTTP attempt. Interrupted downloads continue from the same place when the server allows it |
 | `verify.sha256` | None | Must be `true`; SHA256 is mandatory |
 | `verify.gpg` | `--gpg`, `install --skip-gpg` | Boolean; PHP signature verification |
 | `verify.gpg_fallback_sha256` | `--gpg-fallback-sha256` | Boolean; permit unavailable GPG verification only after successful SHA256 |
@@ -878,8 +936,12 @@ By default, `phvm doctor` checks the **current** PHP selected in the effective
 `PHVM_DIR` (`--phvm-dir` takes precedence). `--php current` selects it explicitly.
 A missing, broken or unsafe current produces exit code 1 with instructions to
 use `phvm use <version>` or pass `--php X.Y[.Z]`; it never falls back to another
-version or a default alias. Checking current does not switch it or run its PHP
-binary.
+version or a default alias. Checking current does not switch it.
+
+For an installed `X.Y.Z`, doctor also checks the files needed by `ext install`. On
+Unix it runs `phpize` and `php-config` of that version and looks for the headers.
+On Windows it builds and loads a small test module, if the PHP SDK is in the download
+cache; `--fix` puts it there. Failures return exit code 1.
 
 `--php` also accepts an uninstalled `X.Y` branch or `X.Y.Z` release without
 contacting php.net. An explicit version overrides current, including when no
@@ -892,7 +954,8 @@ curl/OpenSSL/zlib/XML/mbstring/bzip2/readline/SQLite/iconv libraries; `full` als
 checks GD, ICU/C++, GMP, gettext, PostgreSQL, sodium, XSL and ZIP dependencies.
 
 An unusable or missing required tool/library returns exit code **1**. Optional
-tools produce warnings. `install` runs the same checks after version resolution
+tools produce warnings. Options whose libraries phvm does not know, such as
+`--with-ldap`, are listed as `NOT CHECKED`. `install` runs the same checks after version resolution
 and before downloading PHP source or building dependencies; an already installed
 version is left alone unless `--force` is requested.
 
@@ -920,6 +983,8 @@ Explicit library `*_CFLAGS`/`*_LIBS` pairs (for example `CURL_CFLAGS` and
 reports that pkg-config version metadata was bypassed. For older PHP releases,
 not-yet-built private OpenSSL/curl are shown as **DEFERRED**; PHP configure checks
 them after phvm builds them. Doctor does not build or download those libraries.
+PHP 8.0 and older are patched during the build to work with current ICU, libxml2
+and GMP packages.
 
 The examples below target PHP 8.3. For `common`,
 run the first command for your platform. For `full`, run both commands.
@@ -943,8 +1008,9 @@ phvm install 8.4 --profile minimal
 phvm install 8.4 --profile minimal --install-deps
 ```
 
-On Linux, package installation uses apt-get, dnf, yum or pacman for known
-distributions and invokes sudo when needed. On macOS, install the Xcode
+On Linux, package installation uses apt-get, dnf, yum, pacman, zypper or apk for
+known distributions and invokes sudo when needed. On RHEL, Oracle Linux, Rocky and
+AlmaLinux, phvm enables EPEL and CodeReady Builder if packages are missing. On macOS, install the Xcode
 Command Line Tools and Homebrew first. The flags install known required
 packages and repeat the checks. Toolchain conflicts may still require
 manual correction. Private dependencies stay under phvm's control.
@@ -1077,14 +1143,14 @@ install the corresponding package and pass the same flag to `doctor` and
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `PHVM_DIR` | phvm installation directory | `~/.phvm` |
+| `PHVM_DIR` | phvm installation directory | `$XDG_DATA_HOME/phvm` or `~/.phvm`, see [Installation](#installation) |
 | `PHVM_VERSION` | Version to install (installer) | `latest` |
 | `PHVM_PROFILE` | `general.default_profile` | `common` |
 | `PHVM_JOBS` | `general.parallel_jobs` | `0` (builder default) |
 | `PHVM_COLOR` | `general.color` | `true` |
 | `PHVM_MIRROR` | `remote.mirror` | `https://www.php.net` |
 | `PHVM_USER_AGENT` | `remote.user_agent` | `phvm/1.0.0` |
-| `PHVM_TIMEOUT` | `remote.timeout`, seconds per attempt | `60` |
+| `PHVM_TIMEOUT` | `remote.timeout`, seconds without data | `60` |
 | `PHVM_RETRIES` | `remote.retries` | `3` |
 | `PHVM_GPG` | `verify.gpg` | `true` |
 | `PHVM_GPG_FALLBACK_SHA256` | `verify.gpg_fallback_sha256` | `true` |
@@ -1167,7 +1233,22 @@ Make sure you've added the shell init script to your profile and restarted your 
 ### Extension installation fails
 
 PECL builds require `phpize`, `php-config` and development headers matching
-the PHP version selected by `--php` or the current version if omitted.
+the PHP version selected by `--php` or the current version if omitted. Run
+`phvm doctor --php X.Y.Z` with the full version to check them.
+
+- **"no release of ... supports PHP ..."** means that the newest release does not
+  declare support for your PHP yet. Use `--version` to try a release anyway.
+- The range is the package author's statement. If the selected release does not
+  compile, choose an older one with `--version`. System libraries are not part of
+  the selection: install the development packages named in the build log.
+- A failed build or test load leaves the installed extension and its configuration
+  unchanged. The log is in `~/.phvm/logs/ext-<name>-<php version>.log`.
+
+### PHP "does not start" in `phvm use`
+
+`use` runs the selected PHP before switching. The usual cause is a system library
+that was upgraded or removed after the build. Rebuild with
+`phvm install <version> --force`.
 
 ## Contributing
 

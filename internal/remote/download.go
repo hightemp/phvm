@@ -7,12 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hightemp/phvm/internal/fsutil"
 	"github.com/hightemp/phvm/internal/log"
+	"github.com/hightemp/phvm/internal/redact"
 )
 
 // Downloader handles file downloads with progress.
@@ -205,11 +209,6 @@ func (d *Downloader) download(ctx context.Context, url, destPath string, checks 
 		return err
 	}
 	log.Info("Downloading %s", name)
-	body, contentLength, err := d.client.Download(ctx, url)
-	if err != nil {
-		return err
-	}
-	defer body.Close()
 	// Exclusive unique staging in the destination directory. Only this operation
 	// removes this name; no descriptor ever writes to the published inode.
 	tmp := ".download-" + fsutil.RandomSuffix()
@@ -218,26 +217,9 @@ func (d *Downloader) download(ctx context.Context, url, destPath string, checks 
 		return err
 	}
 	defer func() { _ = f.Close(); _ = root.Remove(tmp) }()
-	var reader io.Reader = body
-	if d.showProgress && contentLength > 0 {
-		progress := log.NewProgressBar(log.ProgressOptions{Description: name, Total: contentLength, ShowBytes: true})
-		reader = io.TeeReader(body, progress)
-		defer func() { _ = progress.Finish() }()
-	}
-	hash := sha256.New()
-	var writer io.Writer = f
-	if checks.SHA256 != "" {
-		writer = io.MultiWriter(f, hash)
-	}
-	written, err := io.Copy(writer, reader)
+	written, err := d.fetch(ctx, url, name, f)
 	if err != nil {
-		return fmt.Errorf("write download: %w", err)
-	}
-	if contentLength >= 0 && written != contentLength {
-		return fmt.Errorf("incomplete download: got %d, expected %d", written, contentLength)
-	}
-	if checks.SHA256 != "" && hex.EncodeToString(hash.Sum(nil)) != checks.SHA256 {
-		return fmt.Errorf("SHA256 mismatch for %s", name)
+		return err
 	}
 	if err := f.Sync(); err != nil {
 		return err
@@ -297,4 +279,82 @@ func (d *Downloader) clearCache() error {
 	}
 
 	return nil
+}
+
+// fetch writes the response body to f. A broken connection is continued from
+// the same position when the server confirms that the file has not changed.
+func (d *Downloader) fetch(ctx context.Context, url, name string, f *os.File) (int64, error) {
+	var written int64
+	validator := ""
+	for attempt := 0; ; attempt++ {
+		header := http.Header{}
+		if written > 0 {
+			header.Set("Range", "bytes="+strconv.FormatInt(written, 10)+"-")
+			header.Set("If-Range", validator)
+		}
+		response, err := d.client.get(ctx, url, header)
+		if err != nil {
+			return written, err
+		}
+		resumed := written > 0 && response.StatusCode == http.StatusPartialContent &&
+			strings.HasPrefix(response.Header.Get("Content-Range"), fmt.Sprintf("bytes %d-", written))
+		if !resumed {
+			if response.StatusCode != http.StatusOK {
+				_ = response.Body.Close()
+				return written, fmt.Errorf("HTTP %d: %s", response.StatusCode, response.Status)
+			}
+			written = 0
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				_ = response.Body.Close()
+				return 0, err
+			}
+			if err := f.Truncate(0); err != nil {
+				_ = response.Body.Close()
+				return 0, err
+			}
+		}
+		n, err := d.copyBody(response, name, f, written)
+		written += n
+		if err == nil {
+			return written, nil
+		}
+		var local *os.PathError
+		if ctx.Err() != nil || errors.As(err, &local) || attempt >= d.client.httpClient.RetryMax {
+			return written, err
+		}
+		validator = response.Header.Get("ETag")
+		if strings.HasPrefix(validator, "W/") || validator == "" {
+			validator = response.Header.Get("Last-Modified")
+		}
+		if validator == "" {
+			written = 0
+		}
+		delay := retryDelay(d.client.httpClient.RetryWaitMin, d.client.httpClient.RetryWaitMax, attempt, nil)
+		log.Warn("Download of %s was interrupted: %v; retrying in %v (%d of %d)", name, redact.Error(err, url), delay, attempt+1, d.client.httpClient.RetryMax)
+		select {
+		case <-ctx.Done():
+			return written, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+}
+
+func (d *Downloader) copyBody(response *http.Response, name string, f *os.File, offset int64) (int64, error) {
+	defer response.Body.Close()
+	length := response.ContentLength
+	var reader io.Reader = response.Body
+	if d.showProgress && length > 0 {
+		progress := log.NewProgressBar(log.ProgressOptions{Description: name, Total: offset + length, ShowBytes: true})
+		_, _ = io.CopyN(progress, zeros{}, offset)
+		reader = io.TeeReader(response.Body, progress)
+		defer func() { _ = progress.Finish() }()
+	}
+	written, err := io.Copy(f, reader)
+	if err != nil {
+		return written, fmt.Errorf("write download: %w", err)
+	}
+	if length >= 0 && written != length {
+		return written, fmt.Errorf("incomplete download: got %d, expected %d", offset+written, offset+length)
+	}
+	return written, nil
 }

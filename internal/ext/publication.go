@@ -232,6 +232,8 @@ type configurationRecord struct {
 	Environment        map[string]string
 	SourceSHA256       string
 	SourceVerification string
+	Headers            map[string][]byte // By path inside the installation.
+	Related            []string          // Modules this one may load symbols from.
 }
 
 func publishExtension(ctx context.Context, paths *core.Paths, phpVersion, pkg, module, version, srcDir, extDir, source string, records ...configurationRecord) error {
@@ -338,12 +340,19 @@ func publishExtension(ctx context.Context, paths *core.Paths, phpVersion, pkg, m
 	if i.metadata.Extensions == nil {
 		i.metadata.Extensions = make(map[string]core.ExtMetadata)
 	}
+	var record configurationRecord
+	if len(records) > 0 {
+		record = records[0]
+	}
 	iniName := "20-" + pkg + ".ini"
+	previousIni := ""
 	if old != nil && len(old.files) > 0 {
 		iniName = old.files[0].name
+		previousIni = filepath.Join("etc", "conf.d", old.files[0].physical)
 	}
-	iniPath := filepath.Join("etc", "conf.d", iniName)
-	if old == nil || len(old.files) == 0 {
+	ordered := i.orderedIni(iniName, module, record.Related)
+	iniPath := filepath.Join("etc", "conf.d", ordered)
+	if previousIni == "" || ordered != iniName {
 		for _, path := range []string{iniPath, iniPath + ".disabled"} {
 			if _, err := i.root.Lstat(path); err == nil {
 				return fmt.Errorf("refusing to overwrite an unowned ini")
@@ -356,30 +365,44 @@ func publishExtension(ctx context.Context, paths *core.Paths, phpVersion, pkg, m
 	if err != nil {
 		return err
 	}
+	iniName = ordered
 	content, err := loadingIni(pkg, module, absoluteBinary)
 	if err != nil {
 		return err
+	}
+	if previousIni != "" {
+		// The rest of this file belongs to the user.
+		current, err := i.root.ReadFile(previousIni)
+		if err != nil {
+			return err
+		}
+		content = replaceLoader(current, content)
 	}
 	i.metadata.AddExtension(pkg, version, true)
 	entry := i.metadata.Extensions[pkg]
 	entry.Module, entry.Binary, entry.IniFile = module, binary, iniName
 	entry.BinarySHA256, entry.SourceURL, entry.Zend = binaryHash(data), source, isZendExtension(module)
-	entry.SourceSHA256, entry.SourceVerification = "", ""
-	if len(records) > 0 {
-		entry.ConfigureFlags = records[0].Flags
-		entry.BuildEnvironment = records[0].Environment
-		entry.SourceSHA256 = records[0].SourceSHA256
-		entry.SourceVerification = records[0].SourceVerification
+	entry.ConfigureFlags, entry.BuildEnvironment = record.Flags, record.Environment
+	entry.SourceSHA256, entry.SourceVerification = record.SourceSHA256, record.SourceVerification
+	var previousHeaders map[string]string
+	if old != nil {
+		previousHeaders = old.headers
 	}
+	headerChanges, published, err := i.headerChanges(previousHeaders, record.Headers)
+	if err != nil {
+		return err
+	}
+	entry.Headers = published
 	i.metadata.Extensions[pkg] = entry
 	metadata, err := json.MarshalIndent(i.metadata, "", "  ")
 	if err != nil {
 		return err
 	}
 	changes := []fileChange{{path: binary, data: data, mode: 0644}, {path: iniPath, data: content, mode: 0644}}
-	if old != nil && len(old.files) > 0 && !old.files[0].enabled {
-		changes = append(changes, fileChange{path: iniPath + ".disabled", remove: true})
+	if previousIni != "" && previousIni != iniPath {
+		changes = append(changes, fileChange{path: previousIni, remove: true})
 	}
+	changes = append(changes, headerChanges...)
 	changes = append(changes, fileChange{path: ".phvm-metadata.json", data: metadata, mode: 0644})
 	return applyFileChanges(i.root, changes)
 }

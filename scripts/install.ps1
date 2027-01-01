@@ -4,7 +4,12 @@
 $ErrorActionPreference = "Stop"
 
 $PhvmVersion = if ($env:PHVM_VERSION) { $env:PHVM_VERSION } else { "latest" }
+# The same rule as in phvm: PHVM_DIR, then XDG_DATA_HOME unless ~\.phvm is in use.
 $PhvmDir = if ($env:PHVM_DIR) { $env:PHVM_DIR } else { "$env:USERPROFILE\.phvm" }
+if (-not $env:PHVM_DIR -and $env:XDG_DATA_HOME -match '^([A-Za-z]:[\\/]|\\\\)') {
+    $xdgDir = Join-Path $env:XDG_DATA_HOME 'phvm'
+    if ((Test-Path -LiteralPath $xdgDir -PathType Container) -or -not (Test-Path -LiteralPath $PhvmDir -PathType Container)) { $PhvmDir = $xdgDir }
+}
 $PhvmBinDir = Join-Path $PhvmDir "bin"
 $GithubRepo = "hightemp/phvm"
 

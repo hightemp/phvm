@@ -5,7 +5,18 @@
 set -euo pipefail
 
 PHVM_VERSION="${PHVM_VERSION:-latest}"
-PHVM_INSTALL_DIR="${PHVM_DIR:-$HOME/.phvm}"
+# The same rule as in phvm: PHVM_DIR, then XDG_DATA_HOME unless ~/.phvm is in use.
+PHVM_INSTALL_DIR="${PHVM_DIR:-}"
+if [ -z "$PHVM_INSTALL_DIR" ]; then
+    PHVM_INSTALL_DIR="$HOME/.phvm"
+    case "${XDG_DATA_HOME:-}" in
+        /*)
+            if [ -d "$XDG_DATA_HOME/phvm" ] || [ ! -d "$PHVM_INSTALL_DIR" ]; then
+                PHVM_INSTALL_DIR="$XDG_DATA_HOME/phvm"
+            fi
+            ;;
+    esac
+fi
 PHVM_BIN_DIR="$PHVM_INSTALL_DIR/bin"
 GITHUB_REPO="hightemp/phvm"
 INSTALL_TEMP=""
@@ -28,7 +39,7 @@ warn() {
 }
 
 error() {
-    echo -e "${RED}✗${NC} $1"
+    echo -e "${RED}✗${NC} $1" >&2
     exit 1
 }
 
@@ -121,6 +132,7 @@ download_wget() {
                 ;;
         esac
     done
+    if [ "$downloaded" != true ]; then tail -n 3 "$headers" >&2; fi
     rm -f "$headers"
     [ "$downloaded" = true ]
 }
@@ -150,11 +162,23 @@ verify_archive() {
     [ "$actual" = "$expected" ] || error "SHA256 mismatch for $ASSET_NAME"
 }
 
+quote_posix() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+quote_fish() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/[\\\\']/\\\\&/g")"
+}
+
 # Main installation
 main() {
     if command -v curl >/dev/null 2>&1; then
         DOWNLOAD_TOOL=curl
     elif command -v wget >/dev/null 2>&1; then
+        # BusyBox wget follows redirects itself and may leave HTTPS.
+        if [[ "$(wget --help 2>&1 || true)" == *BusyBox* ]]; then
+            error "BusyBox wget cannot download safely; install curl, for example: apk add curl"
+        fi
         DOWNLOAD_TOOL=wget
     else
         error "curl or wget is required"
@@ -177,7 +201,7 @@ main() {
     # Get version
     if [ "$PHVM_VERSION" = "latest" ]; then
         info "Fetching latest version..."
-        PHVM_VERSION=$(get_latest_version)
+        PHVM_VERSION=$(get_latest_version) || PHVM_VERSION=""
         if [ -z "$PHVM_VERSION" ]; then
             error "Failed to get latest version"
         fi
@@ -187,6 +211,9 @@ main() {
 
     # Create directories
     mkdir -p "$PHVM_BIN_DIR"
+    # The profile line must work from any directory.
+    PHVM_INSTALL_DIR=$(cd "$PHVM_INSTALL_DIR" && pwd)
+    PHVM_BIN_DIR="$PHVM_INSTALL_DIR/bin"
     [ ! -L "$PHVM_BIN_DIR/phvm" ] || error "Refusing a symlinked destination binary"
 
     # Download binary
@@ -223,7 +250,7 @@ main() {
     mkdir -p "$PHVM_INSTALL_DIR"/{versions/php,alias,cache/downloads,config,logs}
 
     # Detect shell
-    SHELL_NAME=$(basename "$SHELL")
+    SHELL_NAME=$(basename "${SHELL:-}")
     PROFILE_FILE=""
 
     case "$SHELL_NAME" in
@@ -251,10 +278,10 @@ main() {
         echo ""
         case "$SHELL_NAME" in
             bash|zsh)
-                echo "    eval \"\$($PHVM_BIN_DIR/phvm init $SHELL_NAME)\""
+                printf '    eval "$(%s --phvm-dir %s init %s)"\n' "$(quote_posix "$PHVM_BIN_DIR/phvm")" "$(quote_posix "$PHVM_INSTALL_DIR")" "$SHELL_NAME"
                 ;;
             fish)
-                echo "    $PHVM_BIN_DIR/phvm init fish | source"
+                printf '    %s --phvm-dir %s init fish | source\n' "$(quote_fish "$PHVM_BIN_DIR/phvm")" "$(quote_fish "$PHVM_INSTALL_DIR")"
                 ;;
         esac
         echo ""

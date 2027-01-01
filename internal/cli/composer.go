@@ -26,7 +26,7 @@ var composerInstallCmd = &cobra.Command{
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		paths := GetPaths()
-		mgr := composer.NewManager(paths)
+		mgr := composer.NewManagerWithClient(paths, getClient(paths).HTTPClient())
 
 		global, _ := cmd.Flags().GetBool("global")
 		phpVersion, _ := cmd.Flags().GetString("php")
@@ -57,7 +57,7 @@ var composerUpdateCmd = &cobra.Command{
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		paths := GetPaths()
-		mgr := composer.NewManager(paths)
+		mgr := composer.NewManagerWithClient(paths, getClient(paths).HTTPClient())
 
 		phpVersion, _ := cmd.Flags().GetString("php")
 		var resolveErr error
@@ -79,7 +79,7 @@ var composerEnableCmd = &cobra.Command{
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		paths := GetPaths()
-		mgr := composer.NewManager(paths)
+		mgr := composer.NewManagerWithClient(paths, getClient(paths).HTTPClient())
 
 		phpVersion, _ := cmd.Flags().GetString("php")
 		var resolveErr error
@@ -101,7 +101,7 @@ var composerDisableCmd = &cobra.Command{
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		paths := GetPaths()
-		mgr := composer.NewManager(paths)
+		mgr := composer.NewManagerWithClient(paths, getClient(paths).HTTPClient())
 
 		phpVersion, _ := cmd.Flags().GetString("php")
 		var resolveErr error

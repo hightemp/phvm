@@ -4,7 +4,6 @@ package remote
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
@@ -23,7 +22,7 @@ type Client struct {
 // ClientOptions holds client configuration.
 type ClientOptions struct {
 	UserAgent string
-	Timeout   time.Duration
+	Timeout   time.Duration // Longest wait for a response or the next bytes, not for a whole file.
 	Retries   int
 	Mirror    string
 	Transport http.RoundTripper
@@ -45,34 +44,22 @@ func NewClient(opts ClientOptions) *Client {
 	retryClient.RetryMax = opts.Retries
 	retryClient.RetryWaitMin = 1 * time.Second
 	retryClient.RetryWaitMax = 30 * time.Second
-	retryClient.HTTPClient.Timeout = opts.Timeout
 	retryClient.HTTPClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
-			return fmt.Errorf("too many redirects")
+			return &permanentError{"too many redirects"}
 		}
 		if len(via) > 0 && via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
-			return fmt.Errorf("HTTPS redirect downgrade rejected")
+			return &permanentError{"HTTPS redirect downgrade rejected"}
 		}
 		return nil
 	}
 	if opts.Transport != nil {
 		retryClient.HTTPClient.Transport = opts.Transport
 	}
+	retryClient.HTTPClient.Transport = &idleTransport{base: retryClient.HTTPClient.Transport, timeout: opts.Timeout}
 	retryClient.Logger = nil // Disable default logging
-
-	// Custom retry policy that retries on 503 (WAF) and network errors
-	retryClient.CheckRetry = func(ctx context.Context, resp *http.Response, err error) (bool, error) {
-		if err != nil {
-			return true, nil
-		}
-		if resp.StatusCode == 503 || resp.StatusCode == 429 {
-			return true, nil
-		}
-		return retryablehttp.DefaultRetryPolicy(ctx, resp, err)
-	}
-
-	// Use default exponential backoff (LinearJitterBackoff provides good behavior)
-	retryClient.Backoff = retryablehttp.LinearJitterBackoff
+	retryClient.CheckRetry = checkRetry
+	retryClient.Backoff = retryDelay
 
 	return &Client{
 		httpClient: retryClient,
@@ -83,6 +70,10 @@ func NewClient(opts ClientOptions) *Client {
 
 // Get performs a GET request.
 func (c *Client) Get(ctx context.Context, url string) (*http.Response, error) {
+	return c.get(ctx, url, nil)
+}
+
+func (c *Client) get(ctx context.Context, url string, header http.Header) (*http.Response, error) {
 	if c == nil {
 		return nil, fmt.Errorf("HTTP client is not configured")
 	}
@@ -93,8 +84,11 @@ func (c *Client) Get(ctx context.Context, url string) (*http.Response, error) {
 
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "*/*")
+	for key, values := range header {
+		req.Header[key] = values
+	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return nil, fmt.Errorf("execute request: %w", redact.Error(err, url))
 	}
@@ -112,27 +106,12 @@ func (c *Client) GetJSON(ctx context.Context, url string) (*http.Response, error
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return nil, fmt.Errorf("execute request: %w", redact.Error(err, url))
 	}
 
 	return resp, nil
-}
-
-// Download downloads a file and returns a reader with the content length.
-func (c *Client) Download(ctx context.Context, url string) (io.ReadCloser, int64, error) {
-	resp, err := c.Get(ctx, url)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
-		return nil, 0, fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
-	}
-
-	return resp.Body, resp.ContentLength, nil
 }
 
 // Head performs a HEAD request.
@@ -144,7 +123,7 @@ func (c *Client) Head(ctx context.Context, url string) (*http.Response, error) {
 
 	req.Header.Set("User-Agent", c.userAgent)
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return nil, fmt.Errorf("execute request: %w", redact.Error(err, url))
 	}

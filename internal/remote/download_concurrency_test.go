@@ -96,6 +96,7 @@ func TestConcurrentCacheDownloadsRecheckAfterWaiting(t *testing.T) {
 func TestConcurrentFailedRefreshDoesNotCorruptGoodPublication(t *testing.T) {
 	blocked, release := make(chan struct{}), make(chan struct{})
 	d, _ := concurrentDownloader(t, &gatedDownloadBody{blocked: blocked, release: release, fail: true})
+	d.client.httpClient.RetryMax = 0
 	path := filepath.Join(d.cacheDir, "artifact")
 	first, second := make(chan error, 1), make(chan error, 1)
 	go func() { first <- d.DownloadToPath(context.Background(), "https://fixture.test/bad", path) }()
@@ -181,6 +182,7 @@ func TestFailedAndCancelledRefreshPreservesExistingFile(t *testing.T) {
 	for _, cancelled := range []bool{false, true} {
 		t.Run(map[bool]string{false: "truncated", true: "cancelled"}[cancelled], func(t *testing.T) {
 			client := NewClient(DefaultClientOptions())
+			client.httpClient.RetryMax = 0
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			client.httpClient.HTTPClient.Transport = verificationTransport(func(*http.Request) (*http.Response, error) {

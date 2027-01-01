@@ -256,6 +256,9 @@ func (api *PHPNetAPI) GetAvailableVersions(ctx context.Context, prefix string) (
 		if err != nil {
 			return nil, err
 		}
+		if filter.Major < oldestMajor {
+			return nil, fmt.Errorf("phvm builds PHP %d and newer", oldestMajor)
+		}
 		majors = []string{strconv.Itoa(filter.Major)}
 	} else {
 		releases, err := api.GetLatestReleases(ctx)
@@ -275,7 +278,10 @@ func (api *PHPNetAPI) GetAvailableVersions(ctx context.Context, prefix string) (
 		if err != nil {
 			return nil, err
 		}
-		for version := range releases {
+		for version, release := range releases {
+			if sourceTarball(release) == nil {
+				continue // It cannot be verified, so install would refuse it.
+			}
 			v, err := core.ParseVersion(version)
 			if err != nil || !v.IsComplete() || filter != nil && !filter.Matches(v) {
 				continue
@@ -297,21 +303,32 @@ func (api *PHPNetAPI) GetTarballInfo(ctx context.Context, version string) (*Tarb
 		return nil, err
 	}
 
+	if v, err := core.ParseVersion(release.Version); err == nil && v.Major < oldestMajor {
+		return nil, fmt.Errorf("phvm builds PHP %d and newer", oldestMajor)
+	}
+	src := sourceTarball(release)
+	if src == nil {
+		return nil, fmt.Errorf("php.net publishes no SHA256 for the PHP %s source, so phvm cannot verify it; choose another release from phvm ls-remote", release.Version)
+	}
+	url := fmt.Sprintf("%s/distributions/%s", api.client.Mirror(), src.Filename)
+	return &TarballInfo{Version: release.Version, Filename: src.Filename, URL: url, SHA256: src.SHA256, ASCURL: url + ".asc"}, nil
+}
+
+// sourceTarball selects a supported archive with a published SHA256.
+func sourceTarball(release *Release) *ReleaseSource {
 	// Windows 10 bsdtar shells out to a missing xz.exe for .tar.xz.
 	formats := []string{".tar.xz", ".tar.gz"}
 	if runtime.GOOS == "windows" {
 		formats = []string{".tar.gz"}
 	}
 	for _, suffix := range formats {
-		for _, src := range release.Source {
-			if strings.HasSuffix(src.Filename, suffix) {
-				url := fmt.Sprintf("%s/distributions/%s", api.client.Mirror(), src.Filename)
-				return &TarballInfo{Version: release.Version, Filename: src.Filename, URL: url, SHA256: src.SHA256, ASCURL: url + ".asc"}, nil
+		for n, src := range release.Source {
+			if strings.HasSuffix(src.Filename, suffix) && src.SHA256 != "" {
+				return &release.Source[n]
 			}
 		}
 	}
-
-	return nil, fmt.Errorf("no suitable tarball found for version %s", version)
+	return nil
 }
 
 // TarballInfo holds information about a PHP tarball.

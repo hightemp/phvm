@@ -279,15 +279,19 @@ func (api *PECLAPI) GetRelease(ctx context.Context, name, version string) (*PECL
 	if err != nil || size <= 0 {
 		return nil, fmt.Errorf("invalid PECL archive size")
 	}
-	expectedURL := api.GetDownloadURL(strings.ToLower(name), version)
-	if release.DownloadURL != expectedURL && release.DownloadURL != strings.TrimSuffix(expectedURL, ".tgz") {
+	// The server answers only to the registered spelling, such as SeasLog, and
+	// some releases spell it differently from the package itself: lzf and LZF.
+	prefix, suffix := api.baseURL+"/get/", "-"+version
+	archive, trusted := strings.CutPrefix(strings.TrimSuffix(release.DownloadURL, ".tgz"), prefix)
+	archive, versioned := strings.CutSuffix(archive, suffix)
+	if !trusted || !versioned || !strings.EqualFold(archive, name) || fsutil.ValidateName(archive) != nil {
 		return nil, fmt.Errorf("untrusted PECL archive URL")
 	}
 
 	return &PECLRelease{
 		Version:     release.Version,
 		Stability:   release.Stability,
-		DownloadURL: release.DownloadURL,
+		DownloadURL: api.GetDownloadURL(archive, version),
 		Date:        release.Date,
 		FileSize:    size,
 	}, nil

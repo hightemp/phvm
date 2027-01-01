@@ -40,6 +40,9 @@ var iniPathCmd = &cobra.Command{
 			return fmt.Errorf("resolve current PHP: %w", err)
 		}
 
+		if err := checkPHPRuns(cmd.Context(), paths, version); err != nil {
+			log.Warn("%v", err)
+		}
 		pathInfo := ini.GetPaths(paths, version)
 		fmt.Fprintf(cmd.OutOrStdout(), "php.ini:  %s\n", pathInfo.PHPIniPath)
 		fmt.Fprintf(cmd.OutOrStdout(), "conf.d:   %s\n", pathInfo.ScanDir)

@@ -26,6 +26,29 @@ func NewInstalledManager(paths *Paths) *InstalledManager {
 
 // List returns all installed versions.
 func (m *InstalledManager) List() ([]string, error) {
+	return m.list(func(version string) bool { return m.IsInstalled(version) })
+}
+
+// Damaged returns version directories that cannot be used as installations.
+func (m *InstalledManager) Damaged() ([]string, error) {
+	return m.list(func(version string) bool { return !m.IsInstalled(version) })
+}
+
+// HasDirectory reports whether a version has a directory, even a damaged one.
+func (m *InstalledManager) HasDirectory(version string) bool {
+	version, err := NormalizeInstalledVersion(version)
+	if err != nil {
+		return false
+	}
+	root, err := m.paths.OpenDataDir(m.paths.VersionDir(version), false)
+	if err != nil {
+		return false
+	}
+	_ = root.Close()
+	return true
+}
+
+func (m *InstalledManager) list(include func(string) bool) ([]string, error) {
 	root, err := m.paths.OpenDataDir(m.paths.Versions, false)
 	if os.IsNotExist(err) {
 		return []string{}, nil
@@ -59,8 +82,7 @@ func (m *InstalledManager) List() ([]string, error) {
 			continue
 		}
 
-		// Verify it's a valid installation (has php binary)
-		if m.IsInstalled(version) {
+		if include(version) {
 			versions = append(versions, version)
 		}
 	}

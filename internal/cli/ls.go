@@ -32,13 +32,17 @@ var lsCmd = &cobra.Command{
 			return fmt.Errorf("list installed PHP versions: %w", err)
 		}
 
-		if len(versions) == 0 {
+		damaged, err := installed.Damaged()
+		if err != nil {
+			return fmt.Errorf("list damaged PHP versions: %w", err)
+		}
+		if len(versions) == 0 && len(damaged) == 0 {
 			fmt.Fprintln(cmd.OutOrStdout(), "No PHP versions installed")
 			fmt.Fprintln(cmd.OutOrStdout(), "Run 'phvm install <version>' to install a version")
 			return nil
 		}
 
-		currentVer, err := current.Get()
+		currentVer, err := current.Target()
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("read current PHP: %w", err)
 		}
@@ -55,6 +59,15 @@ var lsCmd = &cobra.Command{
 		logger.SetNoColor(!effectiveConfig.General.Color)
 		logger.SetColorMode(commandColorMode(cmd))
 		logger.PrintVersions(versions, currentVer, defaultVer)
+		palette := commandPalette(cmd, cmd.OutOrStdout())
+		for _, version := range damaged {
+			note := "damaged"
+			if version == currentVer {
+				note = "current, damaged"
+			}
+			note += "; run phvm install " + version + " --force or phvm uninstall " + version
+			fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", palette.Text(ui.Error, "! "+version), palette.Text(ui.Muted, "("+note+")"))
+		}
 		return nil
 	},
 }

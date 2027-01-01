@@ -28,6 +28,7 @@ type CheckResult struct {
 	Problem     string
 	ProblemKind string
 	Deferred    bool
+	Unverified  bool
 }
 
 // DoctorResult holds all check results.
@@ -40,6 +41,7 @@ type DoctorResult struct {
 	Warnings    int
 	Errors      int
 	Deferred    int
+	Unverified  int
 	PHPVersion  string
 	Profile     string
 	Environment string
@@ -155,34 +157,61 @@ var packageManagers = map[string][]string{
 // carry development packages. They run only after a failed installation.
 var packagePreparations = map[string][][]string{
 	"debian": {{"sudo", "apt-get", "update"}},
-	"rhel":   {{"sudo", "yum", "install", "-y", "epel-release"}, {"sudo", "crb", "enable"}},
 	"arch":   {{"sudo", "pacman", "-Sy", "--noconfirm"}},
 	"suse":   {{"sudo", "zypper", "--non-interactive", "refresh"}},
 	"alpine": {{"sudo", "apk", "update"}},
 }
 
-// detectLinuxDistro returns the distribution family from /etc/os-release.
-func detectLinuxDistro() string {
+// rhelPreparations enable EPEL and CodeReady Builder, which have another name
+// in every distribution of this family.
+func rhelPreparations(release string) [][]string {
+	fields := releaseFields(release)
+	major, _, _ := strings.Cut(fields["VERSION_ID"], ".")
+	arch := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH]
+	switch fields["ID"] {
+	case "ol":
+		return [][]string{
+			{"sudo", "yum", "install", "-y", "oracle-epel-release-el" + major, "dnf-plugins-core"},
+			{"sudo", "dnf", "config-manager", "--enable", "ol" + major + "_codeready_builder"},
+		}
+	case "rhel":
+		return [][]string{
+			{"sudo", "yum", "install", "-y", "https://dl.fedoraproject.org/pub/epel/epel-release-latest-" + major + ".noarch.rpm"},
+			{"sudo", "subscription-manager", "repos", "--enable", "codeready-builder-for-rhel-" + major + "-" + arch + "-rpms"},
+		}
+	}
+	return [][]string{{"sudo", "yum", "install", "-y", "epel-release"}, {"sudo", "crb", "enable"}}
+}
+
+func osRelease() string {
 	output, err := os.ReadFile("/etc/os-release")
 	if err != nil {
 		return ""
 	}
-	return distroFamily(string(output))
+	return string(output)
 }
 
-func distroFamily(release string) string {
+// detectLinuxDistro returns the distribution family from /etc/os-release.
+func detectLinuxDistro() string { return distroFamily(osRelease()) }
+
+func releaseFields(release string) map[string]string {
 	fields := make(map[string]string)
 	for line := range strings.Lines(release) {
 		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
 			fields[key] = strings.ToLower(strings.Trim(value, `"'`))
 		}
 	}
+	return fields
+}
+
+func distroFamily(release string) string {
+	fields := releaseFields(release)
 	// ID is specific, ID_LIKE lists related distributions from the closest one.
 	for _, id := range strings.Fields(fields["ID"] + " " + fields["ID_LIKE"]) {
 		switch {
 		case id == "debian" || id == "ubuntu":
 			return "debian"
-		case id == "rhel" || id == "centos":
+		case id == "rhel" || id == "centos" || id == "ol":
 			return "rhel"
 		case id == "fedora" || id == "arch" || id == "alpine":
 			return id
@@ -456,10 +485,18 @@ func FormatResultsWithPalette(result *DoctorResult, palette ui.Palette) string {
 			status = "→"
 			tone = ui.Info
 		}
+		if check.Unverified {
+			status = "?"
+			tone = ui.Warning
+		}
 
 		_, _ = fmt.Fprintf(&sb, "%s %s", paint(tone, status), paint(ui.Name, check.Name))
 		if check.Deferred {
 			fmt.Fprintf(&sb, " - %s: %s\n", paint(ui.Info, "DEFERRED"), paint(ui.Muted, check.HelpText))
+			continue
+		}
+		if check.Unverified {
+			fmt.Fprintf(&sb, " - %s: %s\n", paint(ui.Warning, "NOT CHECKED"), paint(ui.Muted, check.HelpText))
 			continue
 		}
 		if check.Found {
@@ -492,13 +529,13 @@ func FormatResultsWithPalette(result *DoctorResult, palette ui.Palette) string {
 
 	sb.WriteString("\n")
 	for _, check := range result.Checks {
-		if check.Problem != "" && check.ProblemKind != "version" && check.ProblemKind != "windows" && check.Name != "perl" {
+		if check.Problem != "" && check.ProblemKind != "version" && check.ProblemKind != "windows" && check.ProblemKind != "sdk" && check.Name != "perl" {
 			sb.WriteString(paint(ui.Warning, "Check toolchain selection: PATH, CC, PKG_CONFIG, selected .pc files, CPPFLAGS/CFLAGS/LDFLAGS/LIBS. A Homebrew/system toolchain mix or stale /usr/local metadata can cause this; reinstalling packages alone may not fix it.") + "\n\n")
 			break
 		}
 	}
 
-	if result.AllOK && result.Warnings == 0 && result.Deferred == 0 {
+	if result.AllOK && result.Warnings == 0 && result.Deferred == 0 && result.Unverified == 0 {
 		sb.WriteString(paint(ui.Success, "All required build checks passed!") + "\n")
 	} else if result.AllOK {
 		sb.WriteString(paint(ui.Success, "All checked required dependencies are usable.") + "\n")
@@ -510,6 +547,10 @@ func FormatResultsWithPalette(result *DoctorResult, palette ui.Palette) string {
 	}
 	if result.Deferred > 0 {
 		sb.WriteString(paint(ui.Info, fmt.Sprintf("Deferred private libraries: %d (checked by configure after phvm builds them)", result.Deferred)) + "\n")
+	}
+
+	if result.Unverified > 0 {
+		sb.WriteString(paint(ui.Warning, fmt.Sprintf("Options not checked by phvm: %d", result.Unverified)) + "\n")
 	}
 
 	// Add install command suggestion if anything is missing

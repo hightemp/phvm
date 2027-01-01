@@ -42,6 +42,25 @@ func (m *CurrentManager) Set(version string) error {
 
 // Get returns the registered current version after verifying its target.
 func (m *CurrentManager) Get() (string, error) {
+	version, err := m.Target()
+	if err != nil {
+		return "", err
+	}
+	if !NewInstalledManager(m.paths).IsInstalled(version) {
+		return "", fmt.Errorf("current installation of PHP %s is missing or damaged; run phvm install %s --force or phvm uninstall %s --force", version, version, version)
+	}
+	return version, nil
+}
+
+// HasLink reports whether any current link exists, even one that cannot be used.
+func (m *CurrentManager) HasLink() bool {
+	_, err := os.Lstat(m.paths.Current)
+	return err == nil
+}
+
+// Target returns the registered version that the link selects, even when its
+// installation is damaged.
+func (m *CurrentManager) Target() (string, error) {
 	root, err := m.paths.OpenDataDir(m.paths.Root, false)
 	if err != nil {
 		return "", err
@@ -66,13 +85,27 @@ func (m *CurrentManager) Get() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if rel, err := filepath.Rel(expected, target); err != nil || rel != "." {
+	if !samePath(expected, target) {
 		return "", fmt.Errorf("current target is outside the registered version directory")
 	}
-	if !NewInstalledManager(m.paths).IsInstalled(version) {
-		return "", fmt.Errorf("current installation is missing or unsafe")
-	}
 	return version, nil
+}
+
+// samePath compares directories, because the root may be reached through a
+// symlink. A missing directory is compared through its parent.
+func samePath(a, b string) bool {
+	if rel, err := filepath.Rel(a, b); err == nil && rel == "." {
+		return true
+	}
+	same := func(a, b string) bool {
+		first, err := os.Stat(a)
+		if err != nil {
+			return false
+		}
+		second, err := os.Stat(b)
+		return err == nil && os.SameFile(first, second)
+	}
+	return same(a, b) || filepath.Base(a) == filepath.Base(b) && same(filepath.Dir(a), filepath.Dir(b))
 }
 
 // GetPath returns the confined path of the registered current version.

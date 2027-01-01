@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -24,6 +25,33 @@ type buildDiagnostics struct {
 	bestRank int
 	last     string
 	writeErr error
+
+	// config.log also keeps output of successful checks and compiler probes.
+	// Only the check that stopped configure explains the failure.
+	configLog, configStopped bool
+	check                    string
+	checkRank                int
+}
+
+const configLogMark = "--- config.log ---"
+
+var (
+	configCheck = regexp.MustCompile(`^configure:\d+: checking `)
+	configError = regexp.MustCompile(`^configure:\d+: error:`)
+)
+
+func (d *buildDiagnostics) configLine(line string) {
+	switch {
+	case d.configStopped:
+	case configError.MatchString(line):
+		d.configStopped = true
+	case configCheck.MatchString(line):
+		d.check, d.checkRank = "", 0
+	default:
+		if rank := diagnosticRank(line); rank > d.checkRank && rank > 95 {
+			d.check, d.checkRank = line, rank
+		}
+	}
 }
 
 func newBuildDiagnostics(dst io.Writer) *buildDiagnostics {
@@ -76,9 +104,15 @@ func (d *buildDiagnostics) finishLine(newline bool) error {
 		if strings.HasSuffix(d.last, "invalid, and therefore ignored:") && strings.HasPrefix(plain, "--") {
 			plain = shortDiagnosticLine("configure: error: unsupported Windows option " + plain)
 		}
-		d.last = plain
-		if rank := diagnosticRank(plain); rank > d.bestRank {
-			d.best, d.bestRank = plain, rank
+		if d.configLog {
+			d.configLine(plain)
+		} else if plain == configLogMark {
+			d.configLog = true
+		} else {
+			d.last = plain
+			if rank := diagnosticRank(plain); rank > d.bestRank {
+				d.best, d.bestRank = plain, rank
+			}
 		}
 	}
 	if d.dst == nil {
@@ -132,6 +166,9 @@ func diagnosticRank(line string) int {
 func (d *buildDiagnostics) cause() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.checkRank > d.bestRank {
+		return d.check
+	}
 	if d.best != "" {
 		return d.best
 	}

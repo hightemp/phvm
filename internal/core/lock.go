@@ -4,8 +4,10 @@ import (
 	"context"
 	"path/filepath"
 	"sync/atomic"
+	"time"
 
 	"github.com/hightemp/phvm/internal/fsutil"
+	"github.com/hightemp/phvm/internal/log"
 )
 
 type stateLockKey struct{}
@@ -39,7 +41,11 @@ func (p *Paths) LockState(ctx context.Context) (context.Context, func() error, e
 	if lease, ok := ctx.Value(stateLockKey{}).(*stateLease); ok && lease.root == key && lease.active.Load() {
 		return ctx, func() error { return nil }, nil
 	}
+	notice := time.AfterFunc(500*time.Millisecond, func() {
+		log.Info("Waiting for another phvm process to finish...")
+	})
 	release, err := fsutil.AcquireRootLock(ctx, root, ".lock")
+	notice.Stop()
 	if err != nil {
 		return ctx, nil, err
 	}

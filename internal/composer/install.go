@@ -30,8 +30,17 @@ type Manager struct {
 	client *http.Client
 }
 
-// NewManager creates a new Manager.
+// NewManager creates a Manager with default network settings.
 func NewManager(paths *core.Paths) *Manager {
+	client := *http.DefaultClient
+	if client.Timeout == 0 {
+		client.Timeout = 60 * time.Second
+	}
+	return NewManagerWithClient(paths, &client)
+}
+
+// NewManagerWithClient creates a Manager with a configured HTTP client.
+func NewManagerWithClient(paths *core.Paths, source *http.Client) *Manager {
 	// Launchers and PHP probes must resolve the same files from any working directory.
 	resolved := *paths
 	for _, path := range []*string{&resolved.Root, &resolved.Versions, &resolved.Downloads, &resolved.Composer} {
@@ -40,10 +49,7 @@ func NewManager(paths *core.Paths) *Manager {
 		}
 	}
 	paths = &resolved
-	client := *http.DefaultClient
-	if client.Timeout == 0 {
-		client.Timeout = 60 * time.Second
-	}
+	client := *source
 	previousRedirect := client.CheckRedirect
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if req.URL.Scheme != "https" || req.URL.User != nil {

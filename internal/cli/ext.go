@@ -136,6 +136,9 @@ var extInstallCmd = &cobra.Command{
 	Short: "Install a PECL extension",
 	Long: `Install a PHP extension from PECL.
 
+Without --version, the newest stable release that declares support for the
+selected PHP is installed.
+
 Examples:
   phvm ext install xdebug
   phvm ext install redis --version 5.3.7
@@ -287,7 +290,7 @@ func init() {
 	extListRemoteCmd.Flags().String("search", "", "Search for extensions")
 	extListRemoteCmd.Flags().Int("limit", 50, "Maximum results to show")
 
-	extInstallCmd.Flags().String("version", "", "Extension version (default: latest)")
+	extInstallCmd.Flags().String("version", "", "Extension version (default: newest stable release that supports the PHP version)")
 	extInstallCmd.Flags().String("configure", "", "Additional configure flags")
 	extInstallCmd.Flags().StringArray("configure-flag", nil, "One exact extension configure argument (repeatable; overrides --configure)")
 	extInstallCmd.Flags().Int("jobs", 0, "Number of parallel build jobs (0: extension builder default)")

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -176,4 +177,12 @@ func CopyRootTree(src, dst *os.Root) error {
 		}
 	}
 	return nil
+}
+
+// SameFileName compares names as the file system of this platform does.
+func SameFileName(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }

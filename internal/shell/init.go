@@ -99,15 +99,17 @@ fi
 	return fmt.Sprintf(`# phvm initialization for %s
 %s
 
-# Add both managed directories exactly once, preserving existing PATH entries.
-case ":$PATH:" in
-    *":$PHVM_DIR/bin:"*) ;;
-    *) export PATH="$PHVM_DIR/bin${PATH:+:$PATH}" ;;
-esac
-case ":$PATH:" in
-    *":$PHVM_DIR/current/bin:"*) ;;
-    *) export PATH="$PHVM_DIR/current/bin${PATH:+:$PATH}" ;;
-esac
+# Put both managed directories first, keeping the order of other PATH entries.
+_phvm_path=":${PATH:+$PATH:}"
+for _phvm_dir in "$PHVM_DIR/bin" "$PHVM_DIR/current/bin"; do
+    while [[ "$_phvm_path" == *":$_phvm_dir:"* ]]; do
+        _phvm_path="${_phvm_path%%%%":$_phvm_dir:"*}:${_phvm_path#*":$_phvm_dir:"}"
+    done
+    _phvm_path=":$_phvm_dir$_phvm_path"
+done
+_phvm_path="${_phvm_path#:}"
+export PATH="${_phvm_path%%:}"
+unset _phvm_path _phvm_dir
 %s`, sh, assignment, completionSetup)
 }
 
@@ -119,12 +121,14 @@ func fishInit(root string, override bool) string {
 	return fmt.Sprintf(`# phvm initialization for fish
 %s
 
-if not contains -- "$PHVM_DIR/bin" $PATH
-    set -gx PATH "$PHVM_DIR/bin" $PATH
+# Put both managed directories first, keeping the order of other PATH entries.
+set -l phvm_path "$PHVM_DIR/current/bin" "$PHVM_DIR/bin"
+for phvm_dir in $PATH
+    if not contains -- "$phvm_dir" "$PHVM_DIR/current/bin" "$PHVM_DIR/bin"
+        set -a phvm_path "$phvm_dir"
+    end
 end
-if not contains -- "$PHVM_DIR/current/bin" $PATH
-    set -gx PATH "$PHVM_DIR/current/bin" $PATH
-end
+set -gx PATH $phvm_path
 `, assignment)
 }
 
@@ -140,15 +144,11 @@ func powerShellInit(root string, override bool) string {
 %s
 
 $phvmPathSeparator = [string][IO.Path]::PathSeparator
-$phvmPathEntries = $env:PATH -split [regex]::Escape($phvmPathSeparator)
 $phvmBin = Join-Path $env:PHVM_DIR 'bin'
 $phvmCurrentBin = Join-Path $env:PHVM_DIR 'current/bin'
-if ($phvmPathEntries -notcontains $phvmBin) {
-    $env:PATH = "$phvmBin$phvmPathSeparator$env:PATH"
-}
-if ($phvmPathEntries -notcontains $phvmCurrentBin) {
-    $env:PATH = "$phvmCurrentBin$phvmPathSeparator$env:PATH"
-}
+# Put both managed directories first, keeping the order of other PATH entries.
+$phvmPathEntries = @($env:PATH -split [regex]::Escape($phvmPathSeparator) | Where-Object { $_ -ne $phvmBin -and $_ -ne $phvmCurrentBin })
+$env:PATH = (@($phvmCurrentBin, $phvmBin) + $phvmPathEntries) -join $phvmPathSeparator
 `, assignment)
 }
 

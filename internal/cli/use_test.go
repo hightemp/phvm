@@ -37,12 +37,7 @@ func seedInstalledVersions(t *testing.T) *core.Paths {
 		t.Fatal(err)
 	}
 	for _, version := range []string{"7.4.33", "8.2.30", "8.3.9", "8.3.30", "8.4.5"} {
-		if err := os.MkdirAll(p.VersionBin(version), 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(p.VersionBin(version), core.PHPBinary()), []byte("fixture"), 0755); err != nil {
-			t.Fatal(err)
-		}
+		writeFakePHP(t, p, version)
 	}
 	// The newest directory is incomplete and must not be selected.
 	if err := os.Mkdir(p.VersionDir("8.9.99"), 0755); err != nil {

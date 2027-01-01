@@ -267,6 +267,28 @@ func (v *Verifier) Verify(ctx context.Context, filePath, sha256sum, ascPath, key
 	return result, nil
 }
 
+// validateSignatureFile keeps proxy and error pages out of the cache.
+func validateSignatureFile(_ context.Context, path string) error {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	file, err := root.Open(filepath.Base(path))
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 64*1024+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > 64*1024 || !strings.Contains(string(data), "-----BEGIN PGP SIGNATURE-----") {
+		return fmt.Errorf("the server did not return a PGP signature")
+	}
+	return nil
+}
+
 // DownloadAndVerify downloads a file and verifies its integrity.
 func (v *Verifier) DownloadAndVerify(ctx context.Context, info *TarballInfo, keyringURL string) (string, *VerifyResult, error) {
 	downloader := NewDownloader(v.client, v.cacheDir)
@@ -281,7 +303,7 @@ func (v *Verifier) DownloadAndVerify(ctx context.Context, info *TarballInfo, key
 	ascFilename := info.Filename + ".asc"
 	ascPath := filepath.Join(v.cacheDir, ascFilename)
 	if v.gpgEnabled && info.ASCURL != "" {
-		_, err = downloader.Download(ctx, info.ASCURL, ascFilename)
+		_, err = downloader.DownloadChecked(ctx, info.ASCURL, ascFilename, DownloadChecks{Validate: validateSignatureFile})
 		if err != nil {
 			log.Debug("Failed to download signature: %v", err)
 			// Continue without signature

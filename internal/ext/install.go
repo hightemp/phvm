@@ -143,11 +143,16 @@ func (i *Installer) install(ctx context.Context, opts InstallOptions) error {
 	version := opts.Version
 	if version == "" {
 		var err error
-		version, err = i.peclAPI.GetLatestVersion(ctx, opts.Name)
+		var skipped string
+		version, skipped, err = i.peclAPI.LatestCompatible(ctx, opts.Name, opts.PHPVersion)
 		if err != nil {
-			return fmt.Errorf("get latest version: %w", err)
+			return fmt.Errorf("select extension version: %w", err)
 		}
-		log.Info("Using version %s", version)
+		if skipped != "" {
+			log.Info("Using version %s: %s does not support PHP %s", version, skipped, opts.PHPVersion)
+		} else {
+			log.Info("Using version %s", version)
+		}
 	}
 
 	// Download extension
@@ -160,15 +165,27 @@ func (i *Installer) install(ctx context.Context, opts InstallOptions) error {
 	downloader := remote.NewDownloader(i.client, i.paths.Extensions)
 	checks := remote.DownloadChecks{SHA256: opts.SHA256}
 	var manifest *remote.PECLManifest
+	if opts.SHA256 != "" && !downloader.IsCached(filename) {
+		// The digest decides; metadata only supplies the exact archive name.
+		if release, err := i.peclAPI.GetRelease(ctx, opts.Name, version); err == nil {
+			downloadURL = release.DownloadURL
+		} else {
+			log.Debug("PECL release metadata: %v", err)
+		}
+	}
 	if opts.SHA256 == "" {
 		release, err := i.peclAPI.GetRelease(ctx, opts.Name, version)
 		if err != nil {
 			return fmt.Errorf("PECL release metadata: %w", err)
 		}
 		checks.Size = release.FileSize
+		downloadURL = release.DownloadURL
 		manifest, err = i.peclAPI.GetManifest(ctx, opts.Name, version)
 		if err != nil {
 			return fmt.Errorf("PECL package metadata: %w", err)
+		}
+		if opts.Version != "" && !manifest.PHP.Supports(opts.PHPVersion) {
+			log.Warn("%s %s declares support for %s, not PHP %s", opts.Name, version, manifest.PHP, opts.PHPVersion)
 		}
 	}
 	checks.Validate = func(ctx context.Context, path string) error {
@@ -223,26 +240,34 @@ func (i *Installer) install(ctx context.Context, opts InstallOptions) error {
 	if err != nil {
 		return fmt.Errorf("find source directory: %w", err)
 	}
-	moduleName, err := packageModule(buildDir, opts.Name)
+	moduleName, related, err := packageModule(buildDir, opts.Name)
 	if err != nil {
 		return err
 	}
 
 	extDir := filepath.Join(phpDir, "ext")
+	includeDir := filepath.Join(phpDir, "SDK", "include")
 	if runtime.GOOS == "windows" {
 		err = i.buildWindows(ctx, phpDir, buildDir, srcDir, moduleName, opts.CustomFlags)
 	} else {
 		extDir, err = i.buildUnix(ctx, srcDir, phpize, phpConfig, opts.CustomFlags)
+		if err == nil {
+			includeDir, err = i.phpConfig(ctx, phpConfig, "--include-dir")
+		}
 	}
 	if err != nil {
 		return err
+	}
+	headers, err := stagedHeaders(srcDir, phpDir, includeDir)
+	if err != nil {
+		return fmt.Errorf("extension headers: %w", err)
 	}
 
 	log.Info("Validating and publishing extension...")
 	if err := resources.RequireSpace(i.paths.VersionDir(opts.PHPVersion), "extension publication", installNeed, i.freeSpace); err != nil {
 		return err
 	}
-	if err := publishExtension(ctx, i.paths, opts.PHPVersion, opts.Name, moduleName, version, srcDir, extDir, downloadURL, configurationRecord{Flags: i.actualFlags, Environment: i.actualEnvironment, SourceSHA256: sourceHash, SourceVerification: method}); err != nil {
+	if err := publishExtension(ctx, i.paths, opts.PHPVersion, opts.Name, moduleName, version, srcDir, extDir, downloadURL, configurationRecord{Flags: i.actualFlags, Environment: i.actualEnvironment, SourceSHA256: sourceHash, SourceVerification: method, Headers: headers, Related: append(related, flagModules(opts.CustomFlags)...)}); err != nil {
 		return fmt.Errorf("publish extension: %w", err)
 	}
 
@@ -269,8 +294,12 @@ func (i *Installer) buildUnix(ctx context.Context, srcDir, phpize, phpConfig str
 		return "", fmt.Errorf("make: %w", err)
 	}
 
+	if err := i.stageHeaders(ctx, srcDir); err != nil {
+		return "", fmt.Errorf("make: install headers: %w", err)
+	}
+
 	// Get extension directory
-	extDir, err := i.getExtensionDir(ctx, phpConfig)
+	extDir, err := i.phpConfig(ctx, phpConfig, "--extension-dir")
 	if err != nil {
 		return "", fmt.Errorf("get extension directory: %w", err)
 	}
@@ -367,9 +396,9 @@ func extensionBuildEnvironment(flags []string) toolchain.Environment {
 	return toolchain.Current(overrides...)
 }
 
-// getExtensionDir gets the extension directory from php-config.
-func (i *Installer) getExtensionDir(ctx context.Context, phpConfig string) (string, error) {
-	output, err := phpOutput(ctx, phpConfig, "--extension-dir")
+// phpConfig reads one value from php-config.
+func (i *Installer) phpConfig(ctx context.Context, phpConfig, option string) (string, error) {
+	output, err := phpOutput(ctx, phpConfig, option)
 	if err != nil {
 		return "", err
 	}

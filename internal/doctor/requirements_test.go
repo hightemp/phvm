@@ -178,3 +178,108 @@ func TestCheckForHonorsCanceledContext(t *testing.T) {
 		t.Errorf("cancellation ignored: %v", err)
 	}
 }
+
+func checkNames(result *DoctorResult) string {
+	var names []string
+	for _, check := range result.Checks {
+		names = append(names, check.Name)
+	}
+	return strings.Join(names, "\n")
+}
+
+func TestRequirementsFollowBranchAndPrivateCurl(t *testing.T) {
+	fakeDoctorTools(t, true)
+	p := core.NewPaths(t.TempDir())
+	for _, tt := range []struct {
+		version, flag, library string
+		want                   bool
+	}{
+		{"7.3.33", "--enable-zip", "libzip (lib)", true}, {"7.2.34", "--enable-zip", "libzip (lib)", false},
+		{"8.0.30", "--with-curl", "zlib (lib)", true}, {"8.1.34", "--with-curl", "zlib (lib)", false},
+	} {
+		result, err := CheckFor(context.Background(), Options{PHPVersion: tt.version, Profile: "minimal", CustomFlags: []string{tt.flag}, Paths: p})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(checkNames(result), tt.library); got != tt.want {
+			t.Errorf("PHP %s %s: %s required=%v", tt.version, tt.flag, tt.library, got)
+		}
+	}
+}
+
+func TestUncheckedOptionsAreReported(t *testing.T) {
+	fakeDoctorTools(t, true)
+	result, err := CheckFor(context.Background(), Options{PHPVersion: "8.4.1", Profile: "minimal", CustomFlags: []string{"--with-ldap", "--with-ffi", "--without-tidy"}, Paths: core.NewPaths(t.TempDir())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := FormatResults(result)
+	if !result.AllOK || result.Unverified != 2 || !strings.Contains(report, "ldap (option) - NOT CHECKED") || strings.Contains(report, "tidy") || strings.Contains(report, "All required build checks passed") {
+		t.Errorf("unverified=%d\n%s", result.Unverified, report)
+	}
+}
+
+func TestInstalledSDKIsChecked(t *testing.T) {
+	fakeDoctorTools(t, true)
+	p := core.NewPaths(t.TempDir())
+	const version = "8.3.30"
+	include := filepath.Join(p.VersionDir(version), "include", "php")
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	phpize, config, header := filepath.Join(p.VersionBin(version), "phpize"), filepath.Join(p.VersionBin(version), "php-config"), filepath.Join(include, "Zend", "zend_modules.h")
+	good := map[string]string{
+		filepath.Join(p.VersionBin(version), core.PHPBinary()): "fixture", phpize: "#!/bin/sh\n", header: "", filepath.Join(include, "main", "php.h"): "",
+		config: "#!/bin/sh\ncase $1 in --version) echo " + version + ";; *) echo " + include + ";; esac\n",
+	}
+	check := func(php string, installed bool) *DoctorResult {
+		t.Helper()
+		result, err := CheckFor(context.Background(), Options{PHPVersion: php, Profile: "minimal", Paths: p, CheckInstalled: installed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	for _, tt := range []struct {
+		name, want string
+		damage     func() error
+	}{
+		{"working", "", func() error { return nil }},
+		{"no phpize", "phpize", func() error { return os.Remove(phpize) }},
+		{"phpize is not executable", "phpize", func() error { return os.Chmod(phpize, 0600) }},
+		{"phpize fails", "phpize", func() error { return os.WriteFile(phpize, []byte("#!/bin/sh\nexit 3\n"), 0755) }},
+		{"other version", "reports PHP 8.3.1", func() error { return os.WriteFile(config, []byte("#!/bin/sh\necho 8.3.1\n"), 0755) }},
+		{"no header", "zend_modules.h", func() error { return os.Remove(header) }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for path, content := range good {
+				write(path, content)
+				if err := os.Chmod(path, 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tt.damage(); err != nil {
+				t.Fatal(err)
+			}
+			result := check(version, true)
+			if result.AllOK != (tt.want == "") || !strings.Contains(FormatResults(result), tt.want) || !strings.Contains(checkNames(result), "extension SDK") {
+				t.Errorf("ok=%v\n%s", result.AllOK, FormatResults(result))
+			}
+			// Installation with --force must be able to repair this version.
+			if !check(version, false).AllOK {
+				t.Error("damaged SDK blocks a rebuild")
+			}
+		})
+	}
+	for _, php := range []string{"8.3", "8.4.1"} {
+		if strings.Contains(checkNames(check(php, true)), "extension SDK") {
+			t.Errorf("SDK of PHP %s is not installed but was checked", php)
+		}
+	}
+}

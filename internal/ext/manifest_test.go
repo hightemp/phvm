@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hightemp/phvm/internal/core"
@@ -11,11 +12,11 @@ import (
 
 func TestPackageManifestDefinesExactModule(t *testing.T) {
 	for _, tt := range []struct {
-		name, xml, want string
-		fail            bool
+		name, xml, want, related string
+		fail                     bool
 	}{
 		{name: "different package and module", xml: `<package xmlns="http://pear.php.net/dtd/package-2.0"><name>pecl_http</name><providesextension>http</providesextension></package>`, want: "http"},
-		{name: "dependency provides is not package module", xml: `<package><name>pecl_http</name><dependencies><required><package><providesextension>raphf</providesextension></package></required></dependencies><providesextension>http</providesextension></package>`, want: "http"},
+		{name: "dependency provides is not package module", xml: `<package><name>pecl_http</name><dependencies><required><package><name>raphf</name><providesextension>raphf</providesextension></package></required></dependencies><providesextension>http</providesextension></package>`, want: "http", related: "raphf"},
 		{name: "legacy missing module falls back exactly", xml: `<package><name>pecl_http</name></package>`, want: "pecl_http"},
 		{name: "unsafe module", xml: `<package><name>pecl_http</name><providesextension>../../redis</providesextension></package>`, fail: true},
 		{name: "bad XML", xml: `<package>`, fail: true},
@@ -26,9 +27,12 @@ func TestPackageManifestDefinesExactModule(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "package.xml"), []byte(tt.xml), 0600); err != nil {
 				t.Fatal(err)
 			}
-			module, err := packageModule(dir, "pecl_http")
+			module, related, err := packageModule(dir, "pecl_http")
 			if (err != nil) != tt.fail || !tt.fail && module != tt.want {
 				t.Errorf("module=%s error=%v expected=%s fail=%v", module, err, tt.want, tt.fail)
+			}
+			if got := strings.Join(related, " "); got != tt.related {
+				t.Errorf("related=%q expected=%q", got, tt.related)
 			}
 		})
 	}

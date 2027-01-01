@@ -9,31 +9,36 @@ import (
 	"github.com/hightemp/phvm/internal/remote"
 )
 
-func packageModule(buildDir, pkg string) (string, error) {
+// packageModule returns the provided module and extensions named as related.
+func packageModule(buildDir, pkg string) (string, []string, error) {
 	root, err := os.OpenRoot(buildDir)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer root.Close()
 	data, err := root.ReadFile("package.xml")
 	if os.IsNotExist(err) {
-		return canonicalModule(pkg), nil
+		return canonicalModule(pkg), nil, nil
 	}
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	provided, err := remote.PECLPackageModule(data, pkg)
 	if err != nil {
-		return "", fmt.Errorf("parse PECL package.xml: %w", err)
+		return "", nil, fmt.Errorf("parse PECL package.xml: %w", err)
+	}
+	related, err := remote.PECLPackageRelated(data, pkg)
+	if err != nil {
+		return "", nil, fmt.Errorf("parse PECL package.xml: %w", err)
 	}
 	module := canonicalModule(provided)
 	if module == "" {
 		module = canonicalModule(pkg)
 	}
 	if err := fsutil.ValidateName(module); err != nil {
-		return "", fmt.Errorf("invalid PECL provided module: %w", err)
+		return "", nil, fmt.Errorf("invalid PECL provided module: %w", err)
 	}
-	return module, nil
+	return module, related, nil
 }
 
 func extensionBinary(module string) string {

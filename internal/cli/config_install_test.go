@@ -195,7 +195,6 @@ func TestHTTPConfigurationControlsRetriesAndTimeout(t *testing.T) {
 			if err := cfg.Save(p.ConfigFile()); err != nil {
 				t.Fatal(err)
 			}
-			// One retry can wait up to 30 seconds with the client's jitter policy.
 			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 			defer cancel()
 			args := append([]string{"--phvm-dir", p.Root, "install", "8.5.11"}, tt.args...)
@@ -206,7 +205,7 @@ func TestHTTPConfigurationControlsRetriesAndTimeout(t *testing.T) {
 			if err == nil || requests.Load() != tt.requests {
 				t.Errorf("requests=%d want=%d error=%v output=%s", requests.Load(), tt.requests, err, out)
 			}
-			if tt.timeout && !strings.Contains(string(out), "Client.Timeout") {
+			if tt.timeout && !strings.Contains(string(out), "before the timeout") {
 				t.Errorf("timeout did not reach HTTP client: %s", out)
 			}
 		})

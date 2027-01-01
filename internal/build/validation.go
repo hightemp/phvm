@@ -24,6 +24,10 @@ type phpIdentity struct {
 }
 
 var moduleHeaderAPI = regexp.MustCompile(`(?m)^\s*#\s*define\s+ZEND_MODULE_API_NO\s+([0-9]+)`)
+
+// PHP 5 numbers its embedding API separately; "PHP Extension" is the module API
+// in every branch.
+var runtimeModuleAPI = regexp.MustCompile(`(?m)^PHP Extension\s*=>\s*([0-9]+)`)
 var runtimePHPAPI = regexp.MustCompile(`(?m)^PHP API\s*=>\s*([0-9]+)`)
 
 const identityCode = `echo PHP_VERSION, "\n", PHP_PREFIX, "\n", PHP_EXTENSION_DIR, "\n", (PHP_ZTS ? "1" : "0"), "\n", (PHP_DEBUG ? "1" : "0"), "\n", PHP_SAPI, "\n";`
@@ -118,7 +122,10 @@ func validatePHPInstallation(ctx context.Context, candidate, final, version stri
 	if err != nil {
 		return nil, err
 	}
-	runtimeAPI := runtimePHPAPI.FindSubmatch(output)
+	runtimeAPI := runtimeModuleAPI.FindSubmatch(output)
+	if len(runtimeAPI) != 2 {
+		runtimeAPI = runtimePHPAPI.FindSubmatch(output)
+	}
 	if len(runtimeAPI) != 2 || !bytes.Equal(api[1], runtimeAPI[1]) {
 		return nil, fmt.Errorf("PHP runtime/header module ABI mismatch")
 	}

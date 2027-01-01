@@ -16,6 +16,7 @@ import (
 	"github.com/hightemp/phvm/internal/fsutil"
 	"github.com/hightemp/phvm/internal/process"
 	"github.com/hightemp/phvm/internal/redact"
+	"github.com/hightemp/phvm/internal/toolchain"
 )
 
 // ErrExtensionNotFound distinguishes a missing exact identity from a command failure.
@@ -30,6 +31,7 @@ type inventoryEntry struct {
 	Extension
 	packageKey string
 	files      []loadingFile
+	headers    map[string]string
 }
 type inventory struct {
 	paths    *core.Paths
@@ -132,7 +134,7 @@ func readInventory(paths *core.Paths, version string) (*inventory, error) {
 			if existing := i.entries[module]; existing != nil {
 				return nil, fmt.Errorf("ambiguous module %s owned by multiple packages", module)
 			}
-			i.entries[module] = &inventoryEntry{Extension: Extension{Name: pkg, Module: module, Version: meta.Version, Enabled: meta.Enabled, InstalledBy: "phvm", Binary: meta.Binary, IniFile: meta.IniFile}, packageKey: pkg}
+			i.entries[module] = &inventoryEntry{Extension: Extension{Name: pkg, Module: module, Version: meta.Version, Enabled: meta.Enabled, InstalledBy: "phvm", Binary: meta.Binary, IniFile: meta.IniFile}, packageKey: pkg, headers: meta.Headers}
 		}
 	}
 	conf, confErr := root.OpenRoot(filepath.Join("etc", "conf.d"))
@@ -277,6 +279,11 @@ func removeExact(ctx context.Context, paths *core.Paths, version, name string) e
 	if len(e.files) > 0 {
 		changes = append(changes, fileChange{path: filepath.Join("etc", "conf.d", e.files[0].physical), remove: true})
 	}
+	headers, _, err := i.headerChanges(e.headers, nil)
+	if err != nil {
+		return err
+	}
+	changes = append(changes, headers...)
 	if e.packageKey != "" {
 		delete(i.metadata.Extensions, e.packageKey)
 		data, err := json.MarshalIndent(i.metadata, "", "  ")
@@ -288,7 +295,16 @@ func removeExact(ctx context.Context, paths *core.Paths, version, name string) e
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return applyFileChanges(i.root, changes)
+	if err := applyFileChanges(i.root, changes); err != nil {
+		return err
+	}
+	for _, header := range headers {
+		// Only empty directories can be removed this way.
+		for dir := filepath.Dir(header.path); filepath.Base(dir) != "ext" && i.root.Remove(dir) == nil; {
+			dir = filepath.Dir(dir)
+		}
+	}
+	return nil
 }
 
 // enableExact also accepts a library that has no loading ini yet, such as a
@@ -428,6 +444,9 @@ func phpQuery(ctx context.Context, php string, args ...string) ([]byte, []byte, 
 	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	cmd := process.CommandContext(probeCtx, php, args...)
+	// The shell may point PHPRC at another PHP version.
+	etc := filepath.Join(filepath.Dir(filepath.Dir(php)), "etc")
+	cmd.Env = []string(toolchain.Current("PHPRC="+etc, "PHP_INI_SCAN_DIR="+filepath.Join(etc, "conf.d")))
 	cmd.WaitDelay = time.Second
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -458,6 +477,24 @@ func loadedModules(output []byte) map[string]bool {
 	return out
 }
 
+const extensionDirMark = "phvm-extension-dir:"
+
+// loadFailure finds PHP's own explanation for a module that did not load.
+func loadFailure(diagnostics []byte, module string) string {
+	for _, line := range strings.Split(string(diagnostics), "\n") {
+		line = strings.TrimSpace(line)
+		_, reason, ok := strings.Cut(line, "Warning: ")
+		if !ok {
+			continue
+		}
+		reason = strings.TrimSpace(reason)
+		if name := strings.ToLower(reason); strings.Contains(name, module+".so") || strings.Contains(name, "php_"+module+".dll") || strings.HasPrefix(strings.TrimPrefix(name, "php startup: "), module+":") || strings.Contains(name, `cannot load module "`+module+`"`) || strings.Contains(name, "cannot load module '"+module+"'") {
+			return redact.Text(strings.TrimPrefix(reason, "PHP Startup: "))
+		}
+	}
+	return ""
+}
+
 func listInventory(paths *core.Paths, version string) ([]Extension, error) {
 	i, err := readInventory(paths, version)
 	if err != nil {
@@ -465,9 +502,9 @@ func listInventory(paths *core.Paths, version string) ([]Extension, error) {
 	}
 	defer i.root.Close()
 	php := filepath.Join(paths.VersionBin(i.version), core.PHPBinary())
-	output, err := phpOutput(context.Background(), php, "-m")
+	output, diagnostics, err := phpQuery(context.Background(), php, "-d", "display_startup_errors=1", "-d", "display_errors=stderr", "-d", "log_errors=0", "-m")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("query PHP extensions: %w", redact.Error(err, ""))
 	}
 	loaded := loadedModules(output)
 	output, err = phpOutput(context.Background(), php, "-n", "-m")
@@ -475,11 +512,15 @@ func listInventory(paths *core.Paths, version string) ([]Extension, error) {
 		return nil, err
 	}
 	builtin := loadedModules(output)
-	output, err = phpOutput(context.Background(), php, "-r", `echo ini_get('extension_dir');`)
+	output, err = phpOutput(context.Background(), php, "-r", "echo '"+extensionDirMark+"', ini_get('extension_dir');")
 	if err != nil {
 		return nil, err
 	}
+	// Startup warnings about broken modules may precede the value.
 	extDir := strings.TrimSpace(string(output))
+	if n := strings.LastIndex(extDir, extensionDirMark); n >= 0 {
+		extDir = extDir[n+len(extensionDirMark):]
+	}
 	var binaries *os.Root
 	if extDir != "" {
 		if !filepath.IsAbs(extDir) {
@@ -567,6 +608,9 @@ func listInventory(paths *core.Paths, version string) ([]Extension, error) {
 			case len(e.files) > 0 && e.Enabled && !e.Loaded:
 				e.State = "broken"
 				e.Problem = "configured extension is not loaded"
+				if reason := loadFailure(diagnostics, module); reason != "" {
+					e.Problem += ": " + reason
+				}
 			case len(e.files) > 0 && !e.Enabled && e.Loaded:
 				e.State = "broken"
 				e.Problem = "disabled extension is still loaded"

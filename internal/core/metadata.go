@@ -30,6 +30,7 @@ type Metadata struct {
 	BuildProfile      string                 `json:"build_profile"`
 	BuildDuration     int64                  `json:"build_duration_seconds"`
 	Extensions        map[string]ExtMetadata `json:"extensions,omitempty"`
+	BuildFiles        []string               `json:"build_files,omitempty"`
 }
 
 // ExtMetadata holds metadata for an installed extension.
@@ -47,6 +48,7 @@ type ExtMetadata struct {
 	BinarySHA256       string            `json:"binary_sha256,omitempty"`
 	IniFile            string            `json:"ini_file,omitempty"`
 	Zend               bool              `json:"zend,omitempty"`
+	Headers            map[string]string `json:"headers,omitempty"` // SHA256 by installed path.
 }
 
 // NewMetadata creates a new Metadata instance.

@@ -103,7 +103,11 @@ func (tx *phpTransaction) preservePrevious() error {
 		return err
 	}
 	defer candidate.Close()
-	if err := copyPreviousFiles(previous, candidate, "."); err != nil {
+	leftovers, err := newBuildLeftovers(previous, candidate, tx.previousMetadata)
+	if err != nil {
+		return err
+	}
+	if err := copyPreviousFiles(previous, candidate, ".", leftovers); err != nil {
 		return err
 	}
 	if tx.previousMetadata != nil {
@@ -137,7 +141,7 @@ func (tx *phpTransaction) preservePrevious() error {
 	return nil
 }
 
-func copyPreviousFiles(previous, candidate *os.Root, path string) error {
+func copyPreviousFiles(previous, candidate *os.Root, path string, leftovers *buildLeftovers) error {
 	dir, err := previous.Open(path)
 	if err != nil {
 		return err
@@ -149,7 +153,7 @@ func copyPreviousFiles(previous, candidate *os.Root, path string) error {
 	}
 	for _, entry := range entries {
 		name := filepath.Join(path, entry.Name())
-		if name == ".phvm-metadata.json" {
+		if name == ".phvm-metadata.json" || leftovers.outdated(name) {
 			continue
 		}
 		info, err := previous.Lstat(name)
@@ -160,7 +164,7 @@ func copyPreviousFiles(previous, candidate *os.Root, path string) error {
 			if err := candidate.MkdirAll(name, 0750); err != nil {
 				return err
 			}
-			if err := copyPreviousFiles(previous, candidate, name); err != nil {
+			if err := copyPreviousFiles(previous, candidate, name, leftovers); err != nil {
 				return err
 			}
 			if name == "etc" || strings.HasPrefix(name, "etc"+string(filepath.Separator)) {
@@ -196,6 +200,9 @@ func copyPreviousFiles(previous, candidate *os.Root, path string) error {
 		data, err := previous.ReadFile(name)
 		if err != nil {
 			return err
+		}
+		if name = leftovers.keepIni(name, data); name == "" {
+			continue
 		}
 		if err := fsutil.AtomicWriteRoot(candidate, name, data, info.Mode().Perm()); err != nil {
 			return err

@@ -43,6 +43,9 @@ func (i *Installer) buildWindows(ctx context.Context, phpDir, work, source, modu
 	if i.logWriter != nil {
 		output = i.logWriter
 	}
+	if err := i.provideHeaders(phpDir, work, source); err != nil {
+		return err
+	}
 	log.Info("Building with MSVC (%s x64 NTS)...", i.windowsPlan.CRT())
 	dll, actual, err := i.windowsPlan.BuildExtension(ctx, filepath.Join(phpDir, "SDK"), source, module, flags, i.jobs, output)
 	if err != nil {

@@ -33,19 +33,31 @@ func DefaultRoot() string {
 		return dir
 	}
 
-	// Use XDG_DATA_HOME if set (Linux/macOS)
-	if xdgData := os.Getenv("XDG_DATA_HOME"); xdgData != "" {
-		return filepath.Join(xdgData, "phvm")
-	}
-
 	// Default to ~/.phvm
 	home, err := os.UserHomeDir()
-	if err != nil {
-		// Fallback to current directory in worst case
-		return ".phvm"
+	fallback := ".phvm" // The current directory in the worst case.
+	if err == nil {
+		fallback = filepath.Join(home, ".phvm")
 	}
 
-	return filepath.Join(home, ".phvm")
+	// The installers apply the same rule: an existing ~/.phvm stays in use
+	// until the XDG directory appears. XDG requires an absolute path.
+	if data := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(data) {
+		root := filepath.Join(data, "phvm")
+		if isDir(root) || !isDir(fallback) {
+			return root
+		}
+	}
+	return fallback
+}
+
+func isDir(path string) bool {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return false
+	}
+	_ = root.Close()
+	return true
 }
 
 // NewPaths creates a new Paths instance with the given root.

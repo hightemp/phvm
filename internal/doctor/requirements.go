@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,9 @@ type Options struct {
 	ConfigFlags []string
 	Paths       *core.Paths
 	GPGRequired bool
+	// CheckInstalled adds the development files of an already installed version.
+	// The installation itself must work without them to repair a broken version.
+	CheckInstalled bool
 }
 
 // CheckFor checks the selected profile and version without downloading or building PHP.
@@ -53,11 +57,16 @@ func CheckFor(ctx context.Context, opts Options) (*DoctorResult, error) {
 	if err != nil || version.Minor < 0 {
 		return nil, fmt.Errorf("doctor requires a PHP version X.Y or X.Y.Z")
 	}
+	opts.CheckInstalled = opts.CheckInstalled && version.Patch >= 0
 	if version.Patch < 0 {
 		version.Patch = 0
 	}
+	var installed []CheckResult
+	if opts.CheckInstalled && core.NewInstalledManager(opts.Paths).IsInstalled(version.Full()) {
+		installed = append(installed, checkInstalledSDK(ctx, opts.Paths, version.Full()))
+	}
 	if runtime.GOOS == "windows" {
-		return windowsChecks(ctx, opts)
+		return windowsChecks(ctx, opts, installed)
 	}
 	builder := build.NewBuilder(opts.Paths, nil)
 	if err := builder.SetProfile(opts.Profile); err != nil {
@@ -71,13 +80,21 @@ func CheckFor(ctx context.Context, opts Options) (*DoctorResult, error) {
 	}
 	env := builder.Environment(version.Full())
 	probes := requiredLibraries(version, flags)
+	manager := deps.NewDepsManager(opts.Paths, nil, 1)
+	if selected, err := manager.Selected(version.Full(), flags); err == nil && !slices.ContainsFunc(probes, func(p libraryProbe) bool { return p.name == "zlib" }) {
+		for _, dep := range selected {
+			if dep.Name == "curl" { // Private static curl is linked with -lz.
+				probes = append(probes, probeFor("zlib"))
+			}
+		}
+	}
 	needsPkgConfig := false
 	for _, probe := range probes {
 		if len(probe.modules) > 0 && !explicitLibraryFlags(env, probe) {
 			needsPkgConfig = true
 		}
 	}
-	result := &DoctorResult{PHPVersion: opts.PHPVersion, Profile: opts.Profile, Environment: env.Describe(ctx)}
+	result := &DoctorResult{PHPVersion: opts.PHPVersion, Profile: opts.Profile, Environment: env.Describe(ctx), Checks: installed}
 	for _, spec := range []struct {
 		key, command string
 		required     bool
@@ -92,7 +109,6 @@ func CheckFor(ctx context.Context, opts Options) (*DoctorResult, error) {
 		// GNU tar runs xz for php.net archives; bsdtar on macOS has it built in.
 		result.Checks = append(result.Checks, checkTool(ctx, env, "", "xz", true))
 	}
-	manager := deps.NewDepsManager(opts.Paths, nil, 1)
 	if selected, err := manager.Selected(version.Full(), flags); err == nil {
 		for _, dep := range selected {
 			if dep.Name == "openssl" && !manager.IsReady(version.Full(), dep) {
@@ -125,7 +141,21 @@ func CheckFor(ctx context.Context, opts Options) (*DoctorResult, error) {
 			result.Checks = append(result.Checks, checkLibrary(ctx, env, probe, true))
 		}
 	}
+	for _, option := range uncheckedOptions {
+		if optionEnabled(flags, option, false) {
+			result.Checks = append(result.Checks, CheckResult{Name: option + " (option)", Unverified: true, HelpText: "phvm does not know the libraries of this option; PHP configure will check them"})
+		}
+	}
 	return summarize(ctx, result)
+}
+
+// uncheckedOptions need external libraries or programs that have no probe here.
+var uncheckedOptions = []string{
+	"apxs2", "avif", "capstone", "db4", "enchant", "external-gd", "external-libcrypt", "external-pcre", "ffi",
+	"fpm-acl", "fpm-apparmor", "fpm-selinux", "fpm-systemd", "freetype-dir", "gdbm", "imap", "imap-ssl", "interbase",
+	"iodbc", "jpeg-dir", "kerberos", "ldap", "ldap-sasl", "libedit", "lmdb", "mcrypt", "mm", "oci8", "password-argon2",
+	"pdo-dblib", "pdo-firebird", "pdo-oci", "pdo-odbc", "png-dir", "pspell", "qdbm", "recode", "snmp", "tcadb", "tidy",
+	"unixODBC", "valgrind", "vpx-dir", "webp", "webp-dir", "xpm", "xpm-dir",
 }
 
 func summarize(ctx context.Context, result *DoctorResult) (*DoctorResult, error) {
@@ -133,6 +163,10 @@ func summarize(ctx context.Context, result *DoctorResult) (*DoctorResult, error)
 	for _, check := range result.Checks {
 		if check.Deferred {
 			result.Deferred++
+			continue
+		}
+		if check.Unverified {
+			result.Unverified++
 			continue
 		}
 		if !check.Found {
@@ -296,7 +330,7 @@ func explicitLibraryFlags(env toolchain.Environment, probe libraryProbe) bool {
 }
 
 func needsPackage(check CheckResult) bool {
-	return !check.Found && !check.Deferred && (check.Problem == "" || check.ProblemKind == "missing" || check.ProblemKind == "version")
+	return !check.Found && !check.Deferred && !check.Unverified && (check.Problem == "" || check.ProblemKind == "missing" || check.ProblemKind == "version")
 }
 
 func optionEnabled(flags []string, option string, fallback bool) bool {
@@ -413,7 +447,7 @@ func requiredLibraries(v *core.Version, flags []string) []libraryProbe {
 	if enabled("xsl", false) {
 		add("libxslt", "1.1.0")
 	}
-	if enabled("zip", false) && (v.Major > 7 || v.Major == 7 && v.Minor >= 4) {
+	if enabled("zip", false) && (v.Major > 7 || v.Major == 7 && v.Minor >= 3) {
 		add("libzip", "0.11")
 		probes[len(probes)-1].excluded = []string{"1.3.1", "1.7.0"}
 	}

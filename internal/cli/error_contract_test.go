@@ -184,21 +184,15 @@ func TestCLIBrokenStorageDoesNotReportSuccess(t *testing.T) {
 func TestCLIStateInspectionReportsCorruption(t *testing.T) {
 	withoutConfigEnv(t)
 	bin := buildTestCLI(t)
-	for _, state := range []string{"current", "default", "alias list"} {
+	for _, state := range []string{"default", "alias list"} {
 		t.Run(state, func(t *testing.T) {
 			p := seedInstalledVersions(t)
 			args := []string{"ls"}
-			if state == "current" {
-				if err := os.Remove(filepath.Join(p.VersionBin("8.2.30"), core.PHPBinary())); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				if err := os.WriteFile(p.AliasFile("default"), nil, 0600); err != nil {
-					t.Fatal(err)
-				}
-				if state == "alias list" {
-					args = []string{"alias", "list"}
-				}
+			if err := os.WriteFile(p.AliasFile("default"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if state == "alias list" {
+				args = []string{"alias", "list"}
 			}
 			code, out, diagnostics := commandStreams(t, bin, p, args...)
 			if code != 1 || out != "" || diagnostics == "" {

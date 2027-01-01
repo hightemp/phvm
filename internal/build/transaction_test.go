@@ -66,7 +66,7 @@ func transactionFixture(t *testing.T, failure string, previous bool) (*Builder, 
 	if failure == "ABI" {
 		api = "20230832"
 	}
-	php := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n-n*-r*) printf '%%s\\n' %s %s %s 0 0 cli;;\n*-r*) echo '%s';;\n*-i*) printf 'PHP API => 20230831\\n';;\n*) echo 'PHP %s';;\nesac\n", quoteShell(version), quoteShell(final), quoteShell(filepath.Join(final, "lib/php/extensions/no-debug-non-zts-20230831")), version, version)
+	php := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n-n*-r*) printf '%%s\\n' %s %s %s 0 0 cli;;\n*-r*) echo '%s';;\n*-i*) printf 'PHP API => 20131106\\nPHP Extension => 20230831\\n';;\n*) echo 'PHP %s';;\nesac\n", quoteShell(version), quoteShell(final), quoteShell(filepath.Join(final, "lib/php/extensions/no-debug-non-zts-20230831")), version, version)
 	if failure == "post install" {
 		php = "#!/bin/sh\necho 'runtime failure' >&2\nexit 1\n"
 	}

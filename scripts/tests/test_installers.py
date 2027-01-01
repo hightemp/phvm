@@ -154,6 +154,62 @@ else: shutil.copyfile(os.environ['PHVM_FIXTURE_CHECKSUMS' if checks else 'PHVM_F
                 if case == "http redirect": self.assertEqual(len(requests), 1)
                 if case == "redirect loop": self.assertLessEqual(len(requests), 10)
 
+    def run_bash(self, root, **settings):
+        tools = root / "tools"
+        tools.mkdir(exist_ok=True)
+        fixture = root / "archive.tar.gz"
+        with tarfile.open(fixture, "w:gz") as out:
+            info = tarfile.TarInfo("phvm")
+            info.mode, info.size = 0o755, len(b"new binary")
+            out.addfile(info, io.BytesIO(b"new binary"))
+        (root / "sums").write_text(f"{hashlib.sha256(fixture.read_bytes()).hexdigest()}  phvm_1.2.3_linux_amd64.tar.gz\n")
+        (tools / "curl").write_text(f"""#!/bin/sh
+while [ $# -gt 0 ]; do case $1 in -o) out=$2;; https://*) url=$1;; esac; shift; done
+case $url in *checksums.txt) cp '{root}/sums' "$out";; *) cp '{fixture}' "$out";; esac
+""")
+        (tools / "uname").write_text("#!/bin/sh\n[ \"$1\" = -s ] && echo Linux || echo x86_64\n")
+        for tool in tools.iterdir(): tool.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if k not in ("PHVM_DIR", "XDG_DATA_HOME", "SHELL")}
+        env.update(HOME=str(root / "home"), PHVM_VERSION="v1.2.3", PATH=str(tools) + os.pathsep + os.environ["PATH"], **settings)
+        return subprocess.run(["bash", str(REPO / "scripts/install.sh")], env=env, cwd=root, capture_output=True, text=True, timeout=20)
+
+    def test_bash_installer_selects_and_prints_root(self):
+        if os.name == "nt": self.skipTest("Bash fixture runs on Unix")
+        for existing, settings, want in [
+            ([], {}, "home/.phvm"),
+            ([], {"XDG_DATA_HOME": "{root}/data dir"}, "data dir/phvm"),
+            (["home/.phvm"], {"XDG_DATA_HOME": "{root}/data"}, "home/.phvm"),
+            (["home/.phvm", "data/phvm"], {"XDG_DATA_HOME": "{root}/data"}, "data/phvm"),
+            ([], {"XDG_DATA_HOME": "relative"}, "home/.phvm"),
+            ([], {"XDG_DATA_HOME": "{root}/data", "PHVM_DIR": "{root}/it's mine"}, "it's mine"),
+            ([], {"PHVM_DIR": "local"}, "local"),
+        ]:
+            with self.subTest(settings=settings, existing=existing), tempfile.TemporaryDirectory(prefix="phvm-installer-root-") as directory:
+                root = Path(directory).resolve()
+                (root / "home").mkdir()
+                (root / "home/.bashrc").touch()
+                for name in existing: (root / name).mkdir(parents=True)
+                result = self.run_bash(root, SHELL="/bin/bash", **{k: v.replace("{root}", str(root)) for k, v in settings.items()})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                binary = root / want / "bin/phvm"
+                self.assertTrue(binary.is_file(), result.stdout)
+                # The printed line must survive spaces and quotes.
+                binary.write_text("#!/bin/sh\nprintf 'ROOT=\"%s\"; ARGS=\"%s\"' \"$2\" \"$*\"\n")
+                line = next(line for line in result.stdout.splitlines() if "eval" in line)
+                check = subprocess.run(["bash", "-c", line + '; printf "%s|%s" "$ROOT" "$ARGS"'], capture_output=True, text=True, timeout=10, cwd="/")
+                self.assertEqual(check.stdout, f"{root / want}|--phvm-dir {root / want} init bash", check.stderr)
+
+    def test_busybox_wget_asks_for_curl(self):
+        if os.name == "nt": self.skipTest("Bash fixture runs on Unix")
+        with tempfile.TemporaryDirectory(prefix="phvm-installer-busybox-") as directory:
+            tools = Path(directory)
+            for tool in ["grep", "rm"]: (tools / tool).symlink_to(shutil.which(tool))
+            (tools / "wget").write_text("#!/bin/sh\necho 'BusyBox v1.37.0 multi-call binary.' >&2\nexit 1\n")
+            (tools / "wget").chmod(0o755)
+            result = subprocess.run([shutil.which("bash"), str(REPO / "scripts/install.sh")], env={"HOME": directory, "PATH": directory}, capture_output=True, text=True, timeout=20)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("install curl", result.stderr)
+
     def test_bash_installer_checks_before_publication(self):
         if os.name == "nt": self.skipTest("Bash fixture runs on Unix")
         for case in ["valid", "bad hash", "invalid hash", "missing entry", "invalid filename", "duplicate checksum", "failed checksum download", "truncated", "duplicate binary", "symlink binary"]:

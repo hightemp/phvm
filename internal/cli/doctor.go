@@ -17,16 +17,18 @@ By default, doctor checks the current PHP selected in PHVM_DIR.
 --php accepts current, an uninstalled X.Y branch or X.Y.Z release without a download by default.
 If current is missing or unsafe, select a version with phvm use or pass --php.
 The profile and configure flags follow CLI/env/TOML settings.
+For an installed X.Y.Z release, doctor also checks the files that build PECL
+extensions: phpize, php-config and headers, or the SDK and a test module on Windows.
 Required failures return a nonzero exit code. Private libraries that phvm will
 build for older PHP are reported as DEFERRED and checked by PHP configure later.
 The report shows the selected compiler, linker, pkg-config and build flags.
-Compiled probe programs are never run.`,
+Compiled library probes are never run.`,
 	Example: "  phvm doctor\n  phvm doctor --php current --profile common\n  phvm doctor --php 8.5.11 --profile common\n  phvm doctor --php 8.5 --profile minimal",
 	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		version, _ := cmd.Flags().GetString("php")
 		fix, _ := cmd.Flags().GetBool("fix")
-		result, err := doctor.Ensure(cmd.Context(), doctor.Options{PHPVersion: version, Profile: effectiveConfig.General.DefaultProfile, ConfigFlags: configureBaseFlags, CustomFlags: configureCLIFlags, Paths: GetPaths(), GPGRequired: effectiveConfig.Verify.GPG && !effectiveConfig.Verify.GPGFallbackSHA256}, getClient(GetPaths()), fix)
+		result, err := doctor.Ensure(cmd.Context(), doctor.Options{PHPVersion: version, Profile: effectiveConfig.General.DefaultProfile, ConfigFlags: configureBaseFlags, CustomFlags: configureCLIFlags, Paths: GetPaths(), GPGRequired: effectiveConfig.Verify.GPG && !effectiveConfig.Verify.GPGFallbackSHA256, CheckInstalled: true}, getClient(GetPaths()), fix)
 		if err != nil {
 			return err
 		}

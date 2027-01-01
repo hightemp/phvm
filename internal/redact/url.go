@@ -78,7 +78,8 @@ func EnvironmentSecrets(env []string) []string {
 		if !ok || value == "" {
 			continue
 		}
-		if sensitiveKey(key) && len(value) >= 3 {
+		// PWD and OLDPWD are directories, not passwords.
+		if sensitiveKey(key) && key != "PWD" && len(value) >= 3 {
 			unique[value] = struct{}{}
 		}
 		for _, secret := range secretsFromURL(value) {

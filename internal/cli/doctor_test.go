@@ -89,6 +89,7 @@ func TestDoctorUsesCurrentByDefault(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(p.VersionBin(v), core.PHPBinary()), []byte("fixture; never executed"), 0755); err != nil {
 					t.Fatal(err)
 				}
+				writeExtensionSDK(t, p, v)
 			}
 			if err := core.NewAliasManager(p).Set("default", "8.3.30"); err != nil {
 				t.Fatal(err)
@@ -261,5 +262,24 @@ func TestDependencyPreparationFlags(t *testing.T) {
 	first, _, _ := strings.Cut(string(data), "\n")
 	if err != nil || !strings.Contains(first, "install") && !strings.Contains(first, "-S") && !strings.Contains(first, "add") || !strings.Contains(first, "curl") {
 		t.Fatalf("unexpected package arguments %q: %v", data, err)
+	}
+}
+
+// writeExtensionSDK adds the files that doctor checks in an installed version.
+func writeExtensionSDK(t *testing.T, p *core.Paths, version string) {
+	t.Helper()
+	include := filepath.Join(p.VersionDir(version), "include", "php")
+	for path, content := range map[string]string{
+		filepath.Join(p.VersionBin(version), "phpize"):     "#!/bin/sh\necho 'PHP Api Version: 1'\n",
+		filepath.Join(p.VersionBin(version), "php-config"): "#!/bin/sh\ncase $1 in --version) echo " + version + ";; *) echo '" + include + "';; esac\n",
+		filepath.Join(include, "main", "php.h"):            "",
+		filepath.Join(include, "Zend", "zend_modules.h"):   "",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0755); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

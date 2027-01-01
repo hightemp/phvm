@@ -38,11 +38,15 @@ type packageManifest struct {
 	LegacyVersion string         `xml:"release>version"`
 	Dirs          []manifestDir  `xml:"contents>dir"`
 	LegacyFiles   []manifestFile `xml:"release>filelist>file"`
+
+	Requirements packageRequirements `xml:"dependencies"`
+	LegacyDeps   []legacyDependency  `xml:"release>deps>dep"`
 }
 
 // PECLManifest describes independently fetched channel metadata, not a signature.
 type PECLManifest struct {
 	Name, Version, Module string
+	PHP                   PHPRange
 	Files                 map[string]string // MD5 by path, empty if not published.
 	Unchecked             int               // Files without a published checksum.
 }
@@ -113,33 +117,11 @@ func safeArchiveName(name string) error {
 
 // GetManifest fetches file checksums separately from the executable archive.
 func (api *PECLAPI) GetManifest(ctx context.Context, name, version string) (*PECLManifest, error) {
-	if err := fsutil.ValidateName(name); err != nil {
-		return nil, err
-	}
-	if err := fsutil.ValidateName(version); err != nil {
-		return nil, err
-	}
-	url := fmt.Sprintf("%s/rest/r/%s/package.%s.xml", api.baseURL, strings.ToLower(name), version)
-	response, err := api.client.Get(ctx, url)
+	parsed, err := api.fetchPackage(ctx, name, version)
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
-	if response.StatusCode != 200 {
-		return nil, fmt.Errorf("PECL manifest HTTP %d", response.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, 8*1024*1024+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > 8*1024*1024 {
-		return nil, fmt.Errorf("PECL manifest exceeds size limit")
-	}
-	parsed, err := decodePackage(data, name, version)
-	if err != nil {
-		return nil, err
-	}
-	manifest := &PECLManifest{Name: name, Version: version, Module: parsed.Module, Files: make(map[string]string)}
+	manifest := &PECLManifest{Name: name, Version: version, Module: parsed.Module, PHP: parsed.phpRange(), Files: make(map[string]string)}
 	add := func(prefix string, file manifestFile) error {
 		// Some packages anchor paths at the package root: "/src/class.c".
 		name := strings.TrimPrefix(file.Name, "/")

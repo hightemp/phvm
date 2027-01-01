@@ -194,6 +194,10 @@ func (b *Builder) build(ctx context.Context, opts BuildOptions) error {
 	if err != nil {
 		return err
 	}
+	buildFiles, err := listBuildFiles(tx.candidate)
+	if err != nil {
+		return fmt.Errorf("list built files: %w", err)
+	}
 	if err := tx.preservePrevious(); err != nil {
 		return fmt.Errorf("preserve previous installation: %w", err)
 	}
@@ -204,6 +208,7 @@ func (b *Builder) build(ctx context.Context, opts BuildOptions) error {
 	if err != nil {
 		return err
 	}
+	metadata.BuildFiles = buildFiles
 	metadata.InstallationState = "staging"
 	if err := tx.writeMetadata(metadata); err != nil {
 		return err
@@ -270,6 +275,11 @@ func (b *Builder) buildUnix(ctx context.Context, opts BuildOptions, installDir, 
 
 	if err := patchSource(sourceDir, version); err != nil {
 		return fmt.Errorf("patch source: %w", err)
+	}
+
+	// Objects of a failed attempt may have been compiled with other flags.
+	if err := os.RemoveAll(buildDir); err != nil {
+		return fmt.Errorf("remove previous build directory: %w", err)
 	}
 
 	// Create build directory
@@ -454,7 +464,9 @@ func (b *Builder) Environment(version string) toolchain.Environment {
 	env := toolchain.Current(overrides...)
 	var major, minor int
 	if _, err := fmt.Sscanf(version, "%d.%d", &major, &minor); err == nil && major*10+minor <= 80 {
-		env = toolchain.Current(append(overrides, env.LegacyC()...)...)
+		overrides = append(overrides, env.LegacyC()...)
+		overrides = append(overrides, legacyICU(env, flags)...)
+		env = toolchain.Current(overrides...)
 	}
 	return env
 }
@@ -477,6 +489,9 @@ func (b *Builder) configure(ctx context.Context, version, sourceDir, buildDir, i
 			_, _ = fmt.Fprintln(b.logWriter, err)
 		}
 		return err
+	}
+	if _, err := exec.LookPath("icu-config"); err != nil && needsICUConfig(version) && configure.Enabled(flags, "intl", false) && env.Value("ICU_CONFIG", "") == "" {
+		env = append(env, "ICU_CONFIG="+filepath.Join(sourceDir, icuConfigName))
 	}
 	cmd := process.CommandContext(ctx, configurePath, flags...)
 	cmd.Dir = buildDir
@@ -795,6 +810,7 @@ func (b *Builder) saveMetadata(version, sourceURL, sha256 string, verification *
 		}
 		metadata.InstallationState, metadata.InstallationID, metadata.PHPAPI = previous.InstallationState, previous.InstallationID, previous.PHPAPI
 		metadata.ZTS, metadata.Debug, metadata.Extensions = previous.ZTS, previous.Debug, previous.Extensions
+		metadata.BuildFiles = previous.BuildFiles
 	}
 	data, err := json.MarshalIndent(metadata, "", "  ")
 	if err != nil {

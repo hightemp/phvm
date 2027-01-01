@@ -9,6 +9,10 @@ import (
 	"github.com/hightemp/phvm/internal/core"
 )
 
+// completionPaths honors --phvm-dir on the completed command line. Cobra parses
+// it after the hidden completion command has already selected default paths.
+func completionPaths() *core.Paths { return core.NewPaths(phvmDir) }
+
 func completeInstallPHP(_ *cobra.Command, args []string, prefix string) ([]string, cobra.ShellCompDirective) {
 	if len(args) != 0 {
 		return nil, cobra.ShellCompDirectiveNoFileComp
@@ -20,7 +24,7 @@ func completeInstalledPHP(_ *cobra.Command, args []string, prefix string) ([]str
 	if len(args) != 0 {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	paths := GetPaths()
+	paths := completionPaths()
 	installed := core.NewInstalledManager(paths)
 	versions, err := installed.List()
 	if err != nil {
@@ -47,7 +51,7 @@ func completeUninstallPHP(_ *cobra.Command, args []string, prefix string) ([]str
 	if len(args) != 0 {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	versions, err := core.NewInstalledManager(GetPaths()).List()
+	versions, err := core.NewInstalledManager(completionPaths()).List()
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveError
 	}

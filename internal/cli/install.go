@@ -116,6 +116,12 @@ func runInstall(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
+	// Get tarball info
+	tarball, err := api.GetTarballInfo(ctx, version)
+	if err != nil {
+		return fmt.Errorf("failed to get download info: %w", err)
+	}
+
 	// Check the selected build environment before downloading source/dependencies.
 	fix, _ := cmd.Flags().GetBool("install-deps")
 	requirements, err := doctor.Ensure(ctx, doctor.Options{PHPVersion: version, Profile: effectiveConfig.General.DefaultProfile, ConfigFlags: configureBaseFlags, CustomFlags: configureCLIFlags, Paths: paths, GPGRequired: effectiveConfig.Verify.GPG && !effectiveConfig.Verify.GPGFallbackSHA256}, client, fix)
@@ -125,12 +131,6 @@ func runInstall(cmd *cobra.Command, args []string) error {
 	if !requirements.AllOK {
 		log.Print("%s", doctor.FormatResultsWithPalette(requirements, commandPalette(cmd, cmd.ErrOrStderr())))
 		return fmt.Errorf("build requirements check failed before source download")
-	}
-
-	// Get tarball info
-	tarball, err := api.GetTarballInfo(ctx, version)
-	if err != nil {
-		return fmt.Errorf("failed to get download info: %w", err)
 	}
 
 	// Download and verify
@@ -196,9 +196,10 @@ func runInstall(cmd *cobra.Command, args []string) error {
 		log.Warn("Build log is incomplete: %s", redact.Text(flushErr.Error()))
 	}
 
-	// Set as current if no current version
+	// Select the first version. An existing link is the user's choice, even
+	// when it does not work at the moment.
 	current := core.NewCurrentManager(paths)
-	if !current.IsSet() {
+	if !current.HasLink() {
 		if err := current.Set(version); err != nil {
 			return fmt.Errorf("PHP installed but failed to select current: %w", err)
 		}
@@ -267,14 +268,18 @@ var uninstallCmd = &cobra.Command{
 
 		installed := core.NewInstalledManager(paths)
 		if !installed.IsInstalled(version) {
-			return fmt.Errorf("PHP %s is not installed", version)
+			if !installed.HasDirectory(version) {
+				return fmt.Errorf("PHP %s is not installed", version)
+			}
+			log.Warn("The installation of PHP %s is damaged", version)
 		}
 
 		// Check if it's the current version
 		current := core.NewCurrentManager(paths)
-		currentVer, err := current.Get()
+		currentVer, err := current.Target()
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("check current PHP before uninstall: %w", err)
+			// A link to another place does not select this version.
+			log.Warn("The current link is invalid: %s", redact.Text(err.Error()))
 		}
 		if currentVer == version {
 			log.Warn("PHP %s is the current version", version)

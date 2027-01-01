@@ -286,6 +286,9 @@ func (m *ProfileManager) apply(ctx context.Context, name, version string, backup
 		} else {
 			err = copyIniFile(source, candidate)
 			if err == nil {
+				err = keepExtensionDir(current, candidate)
+			}
+			if err == nil {
 				if mkdirErr := candidate.Mkdir("conf.d", 0750); mkdirErr != nil && !os.IsExist(mkdirErr) {
 					err = mkdirErr
 				}
@@ -312,6 +315,9 @@ func (m *ProfileManager) apply(ctx context.Context, name, version string, backup
 	}
 	if err == nil {
 		err = validateProfileTree(candidate, true)
+	}
+	if err == nil {
+		err = m.adaptToVersion(ctx, candidate, version)
 	}
 	_ = candidate.Close()
 	if err != nil {
